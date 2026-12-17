@@ -1,0 +1,395 @@
+import React, { useEffect, useState } from 'react';
+import {
+  LayoutDashboard,
+  BookOpen,
+  Brain,
+  Code2,
+  Trophy,
+  Users,
+  LogOut,
+  Menu,
+  X,
+  Cpu,
+  Box,
+} from 'lucide-react';
+import {
+  loadStore,
+  syncStoreFromLocalServer,
+  getSavedSessionUsername,
+  setSavedSessionUsername,
+  loginAccount,
+  registerAccount,
+  updateUserProgress,
+  importStudentReports,
+} from './utils/storage';
+import { checkJudgeHealth } from './utils/judgeClient';
+import AuthScreen from './components/AuthScreen';
+import DashboardView from './components/DashboardView';
+import CurriculumView from './components/CurriculumView';
+import Simulations3DView from './components/Simulations3DView';
+import DecoderLabView from './components/DecoderLabView';
+import ThemisJudgeView from './components/ThemisJudgeView';
+import MockExamView from './components/MockExamView';
+import TeacherDashboardView from './components/TeacherDashboardView';
+
+export default function App() {
+  const [store, setStore] = useState(() => loadStore());
+  const [currentUsername, setCurrentUsername] = useState(() => getSavedSessionUsername());
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [activeProblemId, setActiveProblemId] = useState('TONGCHIA');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [health, setHealth] = useState(null);
+
+  useEffect(() => {
+    syncStoreFromLocalServer().then((merged) => setStore(merged));
+    checkJudgeHealth().then(setHealth);
+  }, []);
+
+  const currentUser = currentUsername ? store.users?.[currentUsername] : null;
+
+  const handleLogin = (creds) => {
+    const res = loginAccount(store, creds);
+    if (res.ok) {
+      setStore(res.store);
+      setCurrentUsername(res.user.username);
+      setSavedSessionUsername(res.user.username);
+      setActiveTab(res.user.role === 'teacher' ? 'teacher' : 'dashboard');
+    }
+    return res;
+  };
+
+  const handleRegister = (info) => {
+    const res = registerAccount(store, info);
+    if (res.ok) {
+      setStore(res.store);
+      setCurrentUsername(res.user.username);
+      setSavedSessionUsername(res.user.username);
+      setActiveTab(res.user.role === 'teacher' ? 'teacher' : 'dashboard');
+    }
+    return res;
+  };
+
+  const handleLogout = () => {
+    setCurrentUsername('');
+    setSavedSessionUsername('');
+    setActiveTab('dashboard');
+  };
+
+  const handleCompleteLesson = (lessonId, quizScore) => {
+    if (!currentUsername) return;
+    setStore((prev) =>
+      updateUserProgress(prev, currentUsername, (prog) => ({
+        ...prog,
+        completedLessons: {
+          ...prog.completedLessons,
+          [lessonId]: {
+            completedAt: new Date().toISOString(),
+            quizScore: Math.max(quizScore, prog.completedLessons?.[lessonId]?.quizScore || 0),
+          },
+        },
+      }))
+    );
+  };
+
+  const handleSaveLessonNote = (lessonId, noteText) => {
+    if (!currentUsername) return;
+    setStore((prev) =>
+      updateUserProgress(prev, currentUsername, (prog) => ({
+        ...prog,
+        lessonNotes: {
+          ...(prog.lessonNotes || {}),
+          [lessonId]: noteText,
+        },
+      }))
+    );
+  };
+
+  const handleSaveDecoderResult = (caseId, score, maxScore) => {
+    if (!currentUsername) return;
+    setStore((prev) =>
+      updateUserProgress(prev, currentUsername, (prog) => {
+        const old = prog.decoderProgress?.[caseId];
+        return {
+          ...prog,
+          decoderProgress: {
+            ...prog.decoderProgress,
+            [caseId]: {
+              score: Math.max(score, old?.score || 0),
+              maxScore,
+              attempts: (old?.attempts || 0) + 1,
+              completedAt: new Date().toISOString(),
+            },
+          },
+        };
+      })
+    );
+  };
+
+  const handleSaveDraft = (problemId, code) => {
+    if (!currentUsername) return;
+    setStore((prev) =>
+      updateUserProgress(prev, currentUsername, (prog) => ({
+        ...prog,
+        codeDrafts: {
+          ...prog.codeDrafts,
+          [problemId]: code,
+        },
+      }))
+    );
+  };
+
+  const handleRecordSubmission = (problem, code, report) => {
+    if (!currentUsername) return;
+    setStore((prev) =>
+      updateUserProgress(prev, currentUsername, (prog) => {
+        const oldBest = prog.problemScores?.[problem.id];
+        const newScore = Number(report.totalScore) || 0;
+        const isBetter = !oldBest || newScore >= oldBest.bestScore;
+        const nextBest = {
+          bestScore: Math.max(newScore, oldBest?.bestScore || 0),
+          maxScore: Number(report.maxScore) || problem.maxScore,
+          verdict:
+            oldBest?.verdict === 'AC' || report.status === 'AC'
+              ? 'AC'
+              : isBetter
+              ? report.status
+              : oldBest.verdict,
+          attempts: (oldBest?.attempts || 0) + 1,
+          lastSubmittedAt: new Date().toISOString(),
+        };
+        const subEntry = {
+          id: `sub-${Date.now()}`,
+          problemId: problem.id,
+          problemTitle: problem.title,
+          verdict: report.status,
+          totalScore: newScore,
+          maxScore: Number(report.maxScore) || problem.maxScore,
+          passedCount: report.passedCount,
+          totalCount: report.totalCount,
+          engine: report.engine,
+          code,
+          submittedAt: new Date().toISOString(),
+        };
+        return {
+          ...prog,
+          problemScores: {
+            ...prog.problemScores,
+            [problem.id]: nextBest,
+          },
+          submissions: [subEntry, ...(prog.submissions || [])].slice(0, 80),
+        };
+      })
+    );
+  };
+
+  const handleRecordExamResult = (examId, total, maxTotal, breakdown) => {
+    if (!currentUsername) return;
+    setStore((prev) =>
+      updateUserProgress(prev, currentUsername, (prog) => {
+        const old = prog.examResults?.[examId];
+        return {
+          ...prog,
+          examResults: {
+            ...prog.examResults,
+            [examId]: {
+              bestTotal: Math.max(total, old?.bestTotal || 0),
+              maxTotal,
+              breakdown,
+              submittedAt: new Date().toISOString(),
+            },
+          },
+        };
+      })
+    );
+  };
+
+  const handleImportReports = (reportObjects) => {
+    const res = importStudentReports(store, reportObjects);
+    setStore(res.store);
+    return res.importedCount;
+  };
+
+  const openProblemInJudge = (pid) => {
+    setActiveProblemId(pid);
+    setActiveTab('judge');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  if (!currentUser) {
+    return <AuthScreen onLogin={handleLogin} onRegister={handleRegister} />;
+  }
+
+  const navItems = [
+    { id: 'dashboard', label: 'Tổng quan', icon: LayoutDashboard },
+    { id: 'curriculum', label: 'Lý thuyết (14)', icon: BookOpen },
+    { id: 'sim3d', label: 'Mô phỏng 3D', icon: Box },
+    { id: 'decoder', label: 'Đọc đề (18)', icon: Brain },
+    { id: 'judge', label: 'OJ Themis (25)', icon: Code2 },
+    { id: 'exams', label: 'Luyện đề (6)', icon: Trophy },
+    ...(currentUser.role === 'teacher'
+      ? [{ id: 'teacher', label: 'Quản lý GV', icon: Users }]
+      : []),
+  ];
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-50">
+      {/* Top Navbar */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 shadow-xs">
+        <div className="max-w-7xl mx-auto px-3 sm:px-5 h-16 flex items-center justify-between gap-2">
+          {/* Brand */}
+          <button
+            onClick={() => setActiveTab('dashboard')}
+            className="flex items-center gap-2 text-left shrink-0"
+          >
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-700 text-white flex items-center justify-center shadow-sm">
+              <Code2 className="w-5 h-5" />
+            </div>
+            <div className="leading-tight hidden sm:block">
+              <div className="font-black text-slate-900 text-sm tracking-tight">C++ HSG TP.HCM</div>
+              <div className="text-[10px] font-bold text-indigo-600 uppercase tracking-wider">
+                Themis OJ • 3D Lab
+              </div>
+            </div>
+          </button>
+
+          {/* Desktop Navigation */}
+          <nav className="hidden lg:flex items-center gap-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => setActiveTab(item.id)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition ${
+                    active
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right User + Judge Status */}
+          <div className="flex items-center gap-2 shrink-0">
+            {health && (
+              <span
+                className={`hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap ${
+                  health.mode === 'local'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-sky-50 text-sky-800 border-sky-200'
+                }`}
+                title={health.detail}
+              >
+                <Cpu className="w-3 h-3" />
+                {health.mode === 'local' ? 'Themis PC' : 'Themis Cloud'}
+              </span>
+            )}
+            <div className="hidden md:block text-right leading-tight">
+              <div className="text-xs font-extrabold text-slate-900 max-w-[130px] truncate">
+                {currentUser.fullName}
+              </div>
+              <div className="text-[10px] text-slate-500">
+                {currentUser.role === 'teacher' ? 'Giáo viên' : currentUser.grade}
+              </div>
+            </div>
+            <button
+              onClick={handleLogout}
+              className="p-2 rounded-xl border border-slate-200 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 text-slate-600 transition"
+              title="Đăng xuất"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className="lg:hidden p-2 rounded-xl border border-slate-200 text-slate-700"
+            >
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile Drawer */}
+        {mobileMenuOpen && (
+          <div className="lg:hidden border-t border-slate-200 bg-white px-4 py-3 space-y-1.5">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-bold ${
+                    active ? 'bg-indigo-600 text-white' : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </header>
+
+      {/* Main Content Container */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+        {activeTab === 'dashboard' && (
+          <DashboardView
+            user={currentUser}
+            onNavigate={(tab) => setActiveTab(tab)}
+            onOpenProblem={openProblemInJudge}
+          />
+        )}
+        {activeTab === 'curriculum' && (
+          <CurriculumView
+            progress={currentUser.progress}
+            onCompleteLesson={handleCompleteLesson}
+            onSaveLessonNote={handleSaveLessonNote}
+            onOpenProblem={openProblemInJudge}
+            onOpen3DLab={() => setActiveTab('sim3d')}
+          />
+        )}
+        {activeTab === 'sim3d' && <Simulations3DView onOpenProblem={openProblemInJudge} />}
+        {activeTab === 'decoder' && (
+          <DecoderLabView
+            progress={currentUser.progress}
+            onSaveDecoderResult={handleSaveDecoderResult}
+            onOpenProblem={openProblemInJudge}
+          />
+        )}
+        {activeTab === 'judge' && (
+          <ThemisJudgeView
+            initialProblemId={activeProblemId}
+            progress={currentUser.progress}
+            store={store}
+            onSaveDraft={handleSaveDraft}
+            onRecordSubmission={handleRecordSubmission}
+          />
+        )}
+        {activeTab === 'exams' && (
+          <MockExamView
+            progress={currentUser.progress}
+            onSaveDraft={handleSaveDraft}
+            onRecordSubmission={handleRecordSubmission}
+            onRecordExamResult={handleRecordExamResult}
+          />
+        )}
+        {activeTab === 'teacher' && currentUser.role === 'teacher' && (
+          <TeacherDashboardView store={store} onImportReports={handleImportReports} />
+        )}
+      </main>
+
+      <footer className="border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-500">
+        Hệ thống Ôn luyện C++ HSG THCS TP.HCM (14 Chuyên đề • 6 Mô phỏng 3D • 18 Đọc đề • 25 Bài OJ Themis • 6 Đề thi thử 20đ)
+      </footer>
+    </div>
+  );
+}
