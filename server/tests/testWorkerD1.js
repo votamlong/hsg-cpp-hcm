@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../../worker/index.js';
+
+function createD1Shim() {
+  const sqlite = new DatabaseSync(':memory:');
+  return {
+    prepare(sql) {
+      let bound = [];
+      return {
+        bind(...args) {
+          bound = args;
+          return this;
+        },
+        async run() {
+          const info = sqlite.prepare(sql).run(...bound);
+          return { success: true, meta: { last_row_id: Number(info.lastInsertRowid || 0) } };
+        },
+        async first() {
+          return sqlite.prepare(sql).get(...bound) || null;
+        },
+        async all() {
+          return { results: sqlite.prepare(sql).all(...bound) };
+        },
+      };
+    },
+  };
+}
+
+async function run() {
+  const env = { DB: createD1Shim(), JWT_SECRET: 'hsg-d1-test' };
+
+  const health = await (
+    await worker.fetch(new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/health'), env)
+  ).json();
+  assert.equal(health.liveDb, true);
+  assert.equal(health.mode, 'cloudflare-d1');
+
+  const regRes = await worker.fetch(
+    new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'baotram8a2',
+        password: 'password123',
+        fullName: 'Nguyễn Bảo Trâm',
+        school: 'THCS Bình Tân',
+        grade: 'Lớp 8A2',
+      }),
+    }),
+    env
+  );
+  assert.equal(regRes.status, 201);
+  const reg = await regRes.json();
+
+  const progRes = await worker.fetch(
+    new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/progress', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${reg.token}` },
+      body: JSON.stringify({
+        progress: { problemScores: { SNTDOAN: { bestScore: 6, maxScore: 6, verdict: 'AC', attempts: 1 } } },
+      }),
+    }),
+    env
+  );
+  assert.equal(progRes.status, 200);
+
+  const teaLogin = await (
+    await worker.fetch(
+      new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'giaovien', password: 'hsg2026' }),
+      }),
+      env
+    )
+  ).json();
+  assert.ok(teaLogin.students?.baotram8a2);
+
+  const chgRes = await worker.fetch(
+    new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/auth/change-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${reg.token}` },
+      body: JSON.stringify({ currentPassword: 'password123', newPassword: 'tramNew2026' }),
+    }),
+    env
+  );
+  assert.equal(chgRes.status, 200);
+
+  const resetRes = await worker.fetch(
+    new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/teacher/students/baotram8a2/reset-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${teaLogin.token}` },
+      body: JSON.stringify({ newPassword: 'resetTram99' }),
+    }),
+    env
+  );
+  assert.equal(resetRes.status, 200);
+
+  const loginReset = await worker.fetch(
+    new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'baotram8a2', password: 'resetTram99' }),
+    }),
+    env
+  );
+  assert.equal(loginReset.status, 200);
+  console.log('HSG C++ Cloudflare Worker + D1 test PASSED:', teaLogin.students.baotram8a2.fullName);
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

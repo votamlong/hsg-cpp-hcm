@@ -362,3 +362,50 @@ export function importStudentReports(store, reportObjects) {
   saveStore(nextStore);
   return { store: nextStore, importedCount };
 }
+
+export function changeAccountPassword(store, username, { currentPassword, newPassword }) {
+  if (!username) return { ok: false, error: 'Vui lòng đăng nhập.' };
+  if (!currentPassword || !newPassword) {
+    return { ok: false, error: 'Vui lòng nhập đầy đủ mật khẩu hiện tại và mật khẩu mới.' };
+  }
+  if (String(newPassword).length < 4) {
+    return { ok: false, error: 'Mật khẩu mới phải có ít nhất 4 ký tự.' };
+  }
+  const user = store.users?.[username];
+  if (!user) return { ok: false, error: 'Không tìm thấy tài khoản.' };
+  if (user.password !== String(currentPassword)) {
+    return { ok: false, error: 'Mật khẩu hiện tại không đúng.' };
+  }
+  const nextStore = {
+    ...store,
+    users: {
+      ...store.users,
+      [username]: { ...user, password: String(newPassword) },
+    },
+  };
+  saveStore(nextStore);
+  return { ok: true, store: nextStore, message: 'Đã đổi mật khẩu thành công!' };
+}
+
+export function resetStudentPasswordLocal(store, targetUsername, newPassword) {
+  if (!newPassword || String(newPassword).length < 4) {
+    return { ok: false, error: 'Mật khẩu mới phải có ít nhất 4 ký tự.' };
+  }
+  const target = store.users?.[targetUsername];
+  if (!target || target.role === 'teacher') {
+    return { ok: false, error: 'Không tìm thấy tài khoản học sinh.' };
+  }
+  const nextStore = {
+    ...store,
+    users: {
+      ...store.users,
+      [targetUsername]: { ...target, password: String(newPassword) },
+    },
+  };
+  saveStore(nextStore);
+  return {
+    ok: true,
+    store: nextStore,
+    message: `Đã đặt lại mật khẩu cho học sinh ${target.fullName} (@${target.username}).`,
+  };
+}

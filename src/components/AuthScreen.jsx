@@ -19,16 +19,35 @@ export default function AuthScreen({ onLogin, onRegister }) {
   const [grade, setGrade] = useState('Lớp 9');
   const [role, setRole] = useState('student');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    if (mode === 'login') {
-      const res = onLogin({ username, password });
-      if (!res.ok) setError(res.error);
-    } else {
-      const res = onRegister({ username, password, fullName, school, grade, role });
-      if (!res.ok) setError(res.error);
+    setBusy(true);
+    try {
+      const res =
+        mode === 'login'
+          ? await onLogin({ username, password })
+          : await onRegister({ username, password, fullName, school, grade, role });
+      if (!res?.ok) setError(res?.error || 'Không thể đăng nhập.');
+    } catch (err) {
+      setError(err.message || 'Không thể kết nối máy chủ.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDemo = async (creds) => {
+    setError('');
+    setBusy(true);
+    try {
+      const res = await onLogin(creds);
+      if (!res?.ok) setError(res?.error || 'Không thể đăng nhập tài khoản mẫu.');
+    } catch (err) {
+      setError(err.message || 'Không thể kết nối máy chủ.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -212,9 +231,14 @@ export default function AuthScreen({ onLogin, onRegister }) {
 
             <button
               type="submit"
-              className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-sm transition shadow-md"
+              disabled={busy}
+              className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-sm transition shadow-md disabled:opacity-60"
             >
-              {mode === 'login' ? 'Đăng nhập vào hệ thống' : 'Tạo tài khoản & Bắt đầu học ngay'}
+              {busy
+                ? 'Đang kết nối...'
+                : mode === 'login'
+                ? 'Đăng nhập vào hệ thống'
+                : 'Tạo tài khoản & Bắt đầu học ngay'}
             </button>
           </form>
 
@@ -226,15 +250,17 @@ export default function AuthScreen({ onLogin, onRegister }) {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => onLogin({ username: 'minhanh', password: '123456' })}
-                className="px-3 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-extrabold transition"
+                disabled={busy}
+                onClick={() => handleDemo({ username: 'minhanh', password: '123456' })}
+                className="px-3 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-extrabold transition disabled:opacity-60"
               >
                 🎓 Học sinh mẫu (minhanh / 123456)
               </button>
               <button
                 type="button"
-                onClick={() => onLogin({ username: 'giaovien', password: 'hsg2026' })}
-                className="px-3 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-extrabold transition"
+                disabled={busy}
+                onClick={() => handleDemo({ username: 'giaovien', password: 'hsg2026' })}
+                className="px-3 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-extrabold transition disabled:opacity-60"
               >
                 👨‍🏫 Giáo viên (giaovien / hsg2026)
               </button>

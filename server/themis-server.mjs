@@ -294,11 +294,91 @@ function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store, no-cache, must-revalidate',
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   });
   res.end(body);
+}
+
+const LOCAL_JWT_SECRET = process.env.JWT_SECRET || 'hsg-cpp-hcm-local-secret-2026';
+
+function hashPasswordLocal(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.pbkdf2Sync(String(password), Buffer.from(salt, 'hex'), 10000, 32, 'sha256').toString('hex');
+  return `pbkdf2:${salt}:${hash}`;
+}
+
+function verifyPasswordLocal(password, stored) {
+  if (!stored) return false;
+  if (!stored.startsWith('pbkdf2:')) return String(password) === String(stored);
+  const [, saltHex, hashHex] = stored.split(':');
+  const derived = crypto.pbkdf2Sync(String(password), Buffer.from(saltHex, 'hex'), 10000, 32, 'sha256').toString('hex');
+  return derived === hashHex;
+}
+
+function signJwtLocal(payload) {
+  const h = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const b = Buffer.from(JSON.stringify({ ...payload, exp: Math.floor(Date.now() / 1000) + 7 * 86400 })).toString('base64url');
+  const sig = crypto.createHmac('sha256', LOCAL_JWT_SECRET).update(`${h}.${b}`).digest('base64url');
+  return `${h}.${b}.${sig}`;
+}
+
+function getLocalAuthUser(req) {
+  const auth = req.headers.authorization || '';
+  if (!auth.startsWith('Bearer ')) return null;
+  const parts = auth.slice(7).split('.');
+  if (parts.length !== 3) return null;
+  const expected = crypto.createHmac('sha256', LOCAL_JWT_SECRET).update(`${parts[0]}.${parts[1]}`).digest('base64url');
+  if (expected !== parts[2]) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeLocalUser(u) {
+  if (!u) return null;
+  const { password: _p, passwordHash: _ph, ...rest } = u;
+  return rest;
+}
+
+function getOrSeedLocalStore() {
+  const existing = readStore();
+  if (existing && existing.users) return existing;
+  const nowIso = new Date().toISOString();
+  const seeded = {
+    version: 1,
+    users: {
+      giaovien: {
+        username: 'giaovien',
+        passwordHash: hashPasswordLocal('hsg2026'),
+        fullName: 'Giáo viên Đội tuyển Tin học',
+        role: 'teacher',
+        school: 'THCS TP.HCM',
+        grade: 'GV phụ trách',
+        createdAt: nowIso,
+        progress: { completedLessons: {}, lessonNotes: {}, decoderProgress: {}, problemScores: {}, submissions: [], examResults: {}, studyDays: [], codeDrafts: {} },
+      },
+      minhanh: {
+        username: 'minhanh',
+        passwordHash: hashPasswordLocal('123456'),
+        fullName: 'Nguyễn Minh Anh (Mẫu)',
+        role: 'student',
+        school: 'THCS Bình Tân',
+        grade: 'Lớp 9A1',
+        target: 'Giải Ba TP.HCM',
+        createdAt: nowIso,
+        progress: { completedLessons: {}, lessonNotes: {}, decoderProgress: {}, problemScores: {}, submissions: [], examResults: {}, studyDays: [], codeDrafts: {} },
+      },
+    },
+  };
+  writeStore(seeded);
+  return seeded;
 }
 
 const MIME_TYPES = {
@@ -331,8 +411,8 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     });
     res.end();
     return;
@@ -343,11 +423,136 @@ const server = http.createServer(async (req, res) => {
   if (url === '/api/health' && req.method === 'GET') {
     return sendJson(res, 200, {
       ok: Boolean(GPP_PATH),
+      liveDb: true,
       mode: 'local-themis',
+      storeMode: 'local-pc',
       compiler: GPP_PATH,
       gppVersion: GPP_VERSION,
       platform: process.platform,
     });
+  }
+
+  if (url === '/api/auth/register' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const cleanUser = String(body.username || '').trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+    const fullName = String(body.fullName || '').trim();
+    const password = String(body.password || '');
+    const role = body.role === 'teacher' ? 'teacher' : 'student';
+    if (cleanUser.length < 3) return sendJson(res, 400, { error: 'Tên đăng nhập cần ít nhất 3 ký tự.' });
+    if (password.length < 4) return sendJson(res, 400, { error: 'Mật khẩu cần ít nhất 4 ký tự.' });
+    if (fullName.length < 2) return sendJson(res, 400, { error: 'Vui lòng nhập họ và tên.' });
+    const st = getOrSeedLocalStore();
+    if (st.users[cleanUser]) return sendJson(res, 409, { error: 'Tên đăng nhập này đã tồn tại.' });
+    const newUser = {
+      username: cleanUser,
+      passwordHash: hashPasswordLocal(password),
+      fullName,
+      role,
+      school: String(body.school || 'THCS TP.HCM').trim(),
+      grade: String(body.grade || 'Lớp 9').trim(),
+      target: 'Giải Ba TP.HCM',
+      createdAt: new Date().toISOString(),
+      progress: { completedLessons: {}, lessonNotes: {}, decoderProgress: {}, problemScores: {}, submissions: [], examResults: {}, studyDays: [], codeDrafts: {} },
+    };
+    st.users[cleanUser] = newUser;
+    writeStore(st);
+    const students = role === 'teacher' ? Object.fromEntries(Object.entries(st.users).filter(([, u]) => u.role !== 'teacher').map(([k, u]) => [k, sanitizeLocalUser(u)])) : undefined;
+    return sendJson(res, 201, { token: signJwtLocal({ username: cleanUser, role }), user: sanitizeLocalUser(newUser), ...(students ? { students } : {}) });
+  }
+
+  if (url === '/api/auth/login' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const cleanUser = String(body.username || '').trim().toLowerCase();
+    const st = getOrSeedLocalStore();
+    const user = st.users?.[cleanUser];
+    if (!user || !verifyPasswordLocal(body.password || '', user.passwordHash || user.password)) {
+      return sendJson(res, 401, { error: 'Sai tên đăng nhập hoặc mật khẩu.' });
+    }
+    const students = user.role === 'teacher' ? Object.fromEntries(Object.entries(st.users).filter(([, u]) => u.role !== 'teacher').map(([k, u]) => [k, sanitizeLocalUser(u)])) : undefined;
+    return sendJson(res, 200, { token: signJwtLocal({ username: user.username, role: user.role }), user: sanitizeLocalUser(user), ...(students ? { students } : {}) });
+  }
+
+  if (url === '/api/auth/me' && req.method === 'GET') {
+    const authUser = getLocalAuthUser(req);
+    if (!authUser) return sendJson(res, 401, { error: 'Vui lòng đăng nhập.' });
+    const st = getOrSeedLocalStore();
+    const user = st.users?.[authUser.username];
+    if (!user) return sendJson(res, 401, { error: 'Không tìm thấy tài khoản.' });
+    const students = user.role === 'teacher' ? Object.fromEntries(Object.entries(st.users).filter(([, u]) => u.role !== 'teacher').map(([k, u]) => [k, sanitizeLocalUser(u)])) : undefined;
+    return sendJson(res, 200, { user: sanitizeLocalUser(user), ...(students ? { students } : {}) });
+  }
+
+  if (url === '/api/auth/change-password' && req.method === 'POST') {
+    const authUser = getLocalAuthUser(req);
+    if (!authUser) return sendJson(res, 401, { error: 'Vui lòng đăng nhập.' });
+    const { currentPassword, newPassword } = await readJsonBody(req);
+    if (!currentPassword || !newPassword) return sendJson(res, 400, { error: 'Vui lòng nhập đầy đủ mật khẩu hiện tại và mật khẩu mới.' });
+    if (String(newPassword).length < 4) return sendJson(res, 400, { error: 'Mật khẩu mới phải có ít nhất 4 ký tự.' });
+    const st = getOrSeedLocalStore();
+    const user = st.users?.[authUser.username];
+    if (!user) return sendJson(res, 404, { error: 'Không tìm thấy tài khoản.' });
+    if (!verifyPasswordLocal(currentPassword, user.passwordHash || user.password)) {
+      return sendJson(res, 401, { error: 'Mật khẩu hiện tại không đúng.' });
+    }
+    user.passwordHash = hashPasswordLocal(newPassword);
+    delete user.password;
+    writeStore(st);
+    return sendJson(res, 200, { message: 'Đã đổi mật khẩu thành công!' });
+  }
+
+  if (url === '/api/progress' && req.method === 'PUT') {
+    const authUser = getLocalAuthUser(req);
+    if (!authUser) return sendJson(res, 401, { error: 'Vui lòng đăng nhập.' });
+    const { progress } = await readJsonBody(req);
+    const st = getOrSeedLocalStore();
+    const user = st.users?.[authUser.username];
+    if (!user) return sendJson(res, 404, { error: 'Không tìm thấy tài khoản.' });
+    user.progress = progress;
+    writeStore(st);
+    return sendJson(res, 200, { ok: true, user: sanitizeLocalUser(user) });
+  }
+
+  if (url === '/api/teacher/students' && req.method === 'GET') {
+    const authUser = getLocalAuthUser(req);
+    if (!authUser || authUser.role !== 'teacher') return sendJson(res, 403, { error: 'Chỉ giáo viên mới xem được.' });
+    const st = getOrSeedLocalStore();
+    const students = Object.fromEntries(Object.entries(st.users || {}).filter(([, u]) => u.role !== 'teacher').map(([k, u]) => [k, sanitizeLocalUser(u)]));
+    return sendJson(res, 200, { students });
+  }
+
+  if (url === '/api/teacher/import-reports' && req.method === 'POST') {
+    const authUser = getLocalAuthUser(req);
+    if (!authUser || authUser.role !== 'teacher') return sendJson(res, 403, { error: 'Chỉ giáo viên mới nhập được.' });
+    const { reports } = await readJsonBody(req);
+    const st = getOrSeedLocalStore();
+    let importedCount = 0;
+    for (const obj of Array.isArray(reports) ? reports : []) {
+      if (obj?.format === 'HSG_CPP_HCM_STUDENT_REPORT_V1' && obj.student?.username) {
+        const uname = String(obj.student.username).trim().toLowerCase();
+        const ex = st.users[uname];
+        st.users[uname] = { ...(ex || {}), ...obj.student, username: uname, role: ex?.role || 'student', passwordHash: ex?.passwordHash || hashPasswordLocal('123456') };
+        importedCount += 1;
+      }
+    }
+    writeStore(st);
+    const students = Object.fromEntries(Object.entries(st.users).filter(([, u]) => u.role !== 'teacher').map(([k, u]) => [k, sanitizeLocalUser(u)]));
+    return sendJson(res, 200, { importedCount, students });
+  }
+
+  const localResetMatch = url.match(/^\/api\/teacher\/students\/([^/]+)\/reset-password$/);
+  if (localResetMatch && req.method === 'POST') {
+    const authUser = getLocalAuthUser(req);
+    if (!authUser || authUser.role !== 'teacher') return sendJson(res, 403, { error: 'Chỉ giáo viên mới có quyền đặt lại mật khẩu.' });
+    const targetUsername = decodeURIComponent(localResetMatch[1]).trim().toLowerCase();
+    const { newPassword } = await readJsonBody(req);
+    if (!newPassword || String(newPassword).length < 4) return sendJson(res, 400, { error: 'Mật khẩu mới phải có ít nhất 4 ký tự.' });
+    const st = getOrSeedLocalStore();
+    const target = st.users?.[targetUsername];
+    if (!target || target.role === 'teacher') return sendJson(res, 404, { error: 'Không tìm thấy tài khoản học sinh.' });
+    target.passwordHash = hashPasswordLocal(newPassword);
+    delete target.password;
+    writeStore(st);
+    return sendJson(res, 200, { message: `Đã đặt lại mật khẩu cho học sinh ${target.fullName} (@${target.username}).` });
   }
 
   if (url === '/api/store' && req.method === 'GET') {

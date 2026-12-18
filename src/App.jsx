@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   BookOpen,
@@ -11,6 +11,8 @@ import {
   X,
   Cpu,
   Box,
+  KeyRound,
+  Database,
 } from 'lucide-react';
 import {
   loadStore,
@@ -21,7 +23,23 @@ import {
   registerAccount,
   updateUserProgress,
   importStudentReports,
+  changeAccountPassword,
+  resetStudentPasswordLocal,
 } from './utils/storage';
+import {
+  initBackendMode,
+  getBackendState,
+  getStoredToken,
+  setStoredToken,
+  apiLogin,
+  apiRegister,
+  apiGetMe,
+  apiChangePassword,
+  apiSaveProgress,
+  apiTeacherStudents,
+  apiTeacherImportReports,
+  apiResetStudentPassword,
+} from './utils/cloudApi';
 import { checkJudgeHealth } from './utils/judgeClient';
 import AuthScreen from './components/AuthScreen';
 import DashboardView from './components/DashboardView';
@@ -31,6 +49,7 @@ import DecoderLabView from './components/DecoderLabView';
 import ThemisJudgeView from './components/ThemisJudgeView';
 import MockExamView from './components/MockExamView';
 import TeacherDashboardView from './components/TeacherDashboardView';
+import ChangePasswordModal from './components/ChangePasswordModal';
 
 export default function App() {
   const [store, setStore] = useState(() => loadStore());
@@ -39,15 +58,71 @@ export default function App() {
   const [activeProblemId, setActiveProblemId] = useState('TONGCHIA');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [health, setHealth] = useState(null);
+  const [backendInfo, setBackendInfo] = useState(() => getBackendState());
+  const [pwModalOpen, setPwModalOpen] = useState(false);
+  const [resetTargetStudent, setResetTargetStudent] = useState(null);
+  const draftSyncTimerRef = useRef(null);
 
   useEffect(() => {
-    syncStoreFromLocalServer().then((merged) => setStore(merged));
     checkJudgeHealth().then(setHealth);
+    initBackendMode().then(async (info) => {
+      setBackendInfo(info);
+      if (info.liveDb) {
+        const token = getStoredToken();
+        if (token) {
+          try {
+            const me = await apiGetMe();
+            if (me?.user) {
+              setStore((prev) => ({
+                ...prev,
+                users: {
+                  ...prev.users,
+                  ...(me.students || {}),
+                  [me.user.username]: me.user,
+                },
+              }));
+              setCurrentUsername(me.user.username);
+              setSavedSessionUsername(me.user.username);
+              if (me.user.role === 'teacher') setActiveTab('teacher');
+            }
+          } catch {
+            setStoredToken('');
+            setCurrentUsername('');
+            setSavedSessionUsername('');
+          }
+        }
+      } else {
+        syncStoreFromLocalServer().then((merged) => setStore(merged));
+      }
+    });
   }, []);
 
   const currentUser = currentUsername ? store.users?.[currentUsername] : null;
 
-  const handleLogin = (creds) => {
+  const handleLogin = async (creds) => {
+    const info = await initBackendMode();
+    setBackendInfo(info);
+    if (info.liveDb) {
+      try {
+        const data = await apiLogin(creds);
+        setStoredToken(data.token);
+        setStore((prev) => ({
+          ...prev,
+          users: {
+            ...prev.users,
+            ...(data.students || {}),
+            [data.user.username]: data.user,
+          },
+        }));
+        setCurrentUsername(data.user.username);
+        setSavedSessionUsername(data.user.username);
+        setActiveTab(data.user.role === 'teacher' ? 'teacher' : 'dashboard');
+        return { ok: true, user: data.user };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    }
+
     const res = loginAccount(store, creds);
     if (res.ok) {
       setStore(res.store);
@@ -58,8 +133,31 @@ export default function App() {
     return res;
   };
 
-  const handleRegister = (info) => {
-    const res = registerAccount(store, info);
+  const handleRegister = async (regInfo) => {
+    const info = await initBackendMode();
+    setBackendInfo(info);
+    if (info.liveDb) {
+      try {
+        const data = await apiRegister(regInfo);
+        setStoredToken(data.token);
+        setStore((prev) => ({
+          ...prev,
+          users: {
+            ...prev.users,
+            ...(data.students || {}),
+            [data.user.username]: data.user,
+          },
+        }));
+        setCurrentUsername(data.user.username);
+        setSavedSessionUsername(data.user.username);
+        setActiveTab(data.user.role === 'teacher' ? 'teacher' : 'dashboard');
+        return { ok: true, user: data.user };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    }
+
+    const res = registerAccount(store, regInfo);
     if (res.ok) {
       setStore(res.store);
       setCurrentUsername(res.user.username);
@@ -70,143 +168,193 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    setStoredToken('');
     setCurrentUsername('');
     setSavedSessionUsername('');
     setActiveTab('dashboard');
   };
 
-  const handleCompleteLesson = (lessonId, quizScore) => {
+  const syncProgressToCloud = (progress, { debounce = false } = {}) => {
+    if (!backendInfo?.liveDb || !getStoredToken()) return;
+    if (draftSyncTimerRef.current) clearTimeout(draftSyncTimerRef.current);
+    if (debounce) {
+      draftSyncTimerRef.current = setTimeout(() => {
+        apiSaveProgress(progress).catch(() => {});
+      }, 1500);
+    } else {
+      apiSaveProgress(progress).catch(() => {});
+    }
+  };
+
+  const applyProgressUpdate = (updaterFn, { debounce = false } = {}) => {
     if (!currentUsername) return;
-    setStore((prev) =>
-      updateUserProgress(prev, currentUsername, (prog) => ({
-        ...prog,
-        completedLessons: {
-          ...prog.completedLessons,
-          [lessonId]: {
-            completedAt: new Date().toISOString(),
-            quizScore: Math.max(quizScore, prog.completedLessons?.[lessonId]?.quizScore || 0),
-          },
+    setStore((prev) => {
+      const nextStore = updateUserProgress(prev, currentUsername, updaterFn);
+      const nextProg = nextStore.users?.[currentUsername]?.progress;
+      if (nextProg) syncProgressToCloud(nextProg, { debounce });
+      return nextStore;
+    });
+  };
+
+  const handleCompleteLesson = (lessonId, quizScore) => {
+    applyProgressUpdate((prog) => ({
+      ...prog,
+      completedLessons: {
+        ...prog.completedLessons,
+        [lessonId]: {
+          completedAt: new Date().toISOString(),
+          quizScore: Math.max(quizScore, prog.completedLessons?.[lessonId]?.quizScore || 0),
         },
-      }))
-    );
+      },
+    }));
   };
 
   const handleSaveLessonNote = (lessonId, noteText) => {
-    if (!currentUsername) return;
-    setStore((prev) =>
-      updateUserProgress(prev, currentUsername, (prog) => ({
-        ...prog,
-        lessonNotes: {
-          ...(prog.lessonNotes || {}),
-          [lessonId]: noteText,
-        },
-      }))
-    );
+    applyProgressUpdate((prog) => ({
+      ...prog,
+      lessonNotes: {
+        ...(prog.lessonNotes || {}),
+        [lessonId]: noteText,
+      },
+    }), { debounce: true });
   };
 
   const handleSaveDecoderResult = (caseId, score, maxScore) => {
-    if (!currentUsername) return;
-    setStore((prev) =>
-      updateUserProgress(prev, currentUsername, (prog) => {
-        const old = prog.decoderProgress?.[caseId];
-        return {
-          ...prog,
-          decoderProgress: {
-            ...prog.decoderProgress,
-            [caseId]: {
-              score: Math.max(score, old?.score || 0),
-              maxScore,
-              attempts: (old?.attempts || 0) + 1,
-              completedAt: new Date().toISOString(),
-            },
+    applyProgressUpdate((prog) => {
+      const old = prog.decoderProgress?.[caseId];
+      return {
+        ...prog,
+        decoderProgress: {
+          ...prog.decoderProgress,
+          [caseId]: {
+            score: Math.max(score, old?.score || 0),
+            maxScore,
+            attempts: (old?.attempts || 0) + 1,
+            completedAt: new Date().toISOString(),
           },
-        };
-      })
-    );
+        },
+      };
+    });
   };
 
   const handleSaveDraft = (problemId, code) => {
-    if (!currentUsername) return;
-    setStore((prev) =>
-      updateUserProgress(prev, currentUsername, (prog) => ({
-        ...prog,
-        codeDrafts: {
-          ...prog.codeDrafts,
-          [problemId]: code,
-        },
-      }))
-    );
+    applyProgressUpdate((prog) => ({
+      ...prog,
+      codeDrafts: {
+        ...prog.codeDrafts,
+        [problemId]: code,
+      },
+    }), { debounce: true });
   };
 
   const handleRecordSubmission = (problem, code, report) => {
-    if (!currentUsername) return;
-    setStore((prev) =>
-      updateUserProgress(prev, currentUsername, (prog) => {
-        const oldBest = prog.problemScores?.[problem.id];
-        const newScore = Number(report.totalScore) || 0;
-        const isBetter = !oldBest || newScore >= oldBest.bestScore;
-        const nextBest = {
-          bestScore: Math.max(newScore, oldBest?.bestScore || 0),
-          maxScore: Number(report.maxScore) || problem.maxScore,
-          verdict:
-            oldBest?.verdict === 'AC' || report.status === 'AC'
-              ? 'AC'
-              : isBetter
-              ? report.status
-              : oldBest.verdict,
-          attempts: (oldBest?.attempts || 0) + 1,
-          lastSubmittedAt: new Date().toISOString(),
-        };
-        const subEntry = {
-          id: `sub-${Date.now()}`,
-          problemId: problem.id,
-          problemTitle: problem.title,
-          verdict: report.status,
-          totalScore: newScore,
-          maxScore: Number(report.maxScore) || problem.maxScore,
-          passedCount: report.passedCount,
-          totalCount: report.totalCount,
-          engine: report.engine,
-          code,
-          submittedAt: new Date().toISOString(),
-        };
-        return {
-          ...prog,
-          problemScores: {
-            ...prog.problemScores,
-            [problem.id]: nextBest,
-          },
-          submissions: [subEntry, ...(prog.submissions || [])].slice(0, 80),
-        };
-      })
-    );
+    applyProgressUpdate((prog) => {
+      const oldBest = prog.problemScores?.[problem.id];
+      const newScore = Number(report.totalScore) || 0;
+      const isBetter = !oldBest || newScore >= oldBest.bestScore;
+      const nextBest = {
+        bestScore: Math.max(newScore, oldBest?.bestScore || 0),
+        maxScore: Number(report.maxScore) || problem.maxScore,
+        verdict:
+          oldBest?.verdict === 'AC' || report.status === 'AC'
+            ? 'AC'
+            : isBetter
+            ? report.status
+            : oldBest.verdict,
+        attempts: (oldBest?.attempts || 0) + 1,
+        lastSubmittedAt: new Date().toISOString(),
+      };
+      const subEntry = {
+        id: `sub-${Date.now()}`,
+        problemId: problem.id,
+        problemTitle: problem.title,
+        verdict: report.status,
+        totalScore: newScore,
+        maxScore: Number(report.maxScore) || problem.maxScore,
+        passedCount: report.passedCount,
+        totalCount: report.totalCount,
+        engine: report.engine,
+        code,
+        submittedAt: new Date().toISOString(),
+      };
+      return {
+        ...prog,
+        problemScores: {
+          ...prog.problemScores,
+          [problem.id]: nextBest,
+        },
+        submissions: [subEntry, ...(prog.submissions || [])].slice(0, 80),
+      };
+    });
   };
 
   const handleRecordExamResult = (examId, total, maxTotal, breakdown) => {
-    if (!currentUsername) return;
-    setStore((prev) =>
-      updateUserProgress(prev, currentUsername, (prog) => {
-        const old = prog.examResults?.[examId];
-        return {
-          ...prog,
-          examResults: {
-            ...prog.examResults,
-            [examId]: {
-              bestTotal: Math.max(total, old?.bestTotal || 0),
-              maxTotal,
-              breakdown,
-              submittedAt: new Date().toISOString(),
-            },
+    applyProgressUpdate((prog) => {
+      const old = prog.examResults?.[examId];
+      return {
+        ...prog,
+        examResults: {
+          ...prog.examResults,
+          [examId]: {
+            bestTotal: Math.max(total, old?.bestTotal || 0),
+            maxTotal,
+            breakdown,
+            submittedAt: new Date().toISOString(),
           },
-        };
-      })
-    );
+        },
+      };
+    });
   };
 
-  const handleImportReports = (reportObjects) => {
+  const handleImportReports = async (reportObjects) => {
+    if (backendInfo?.liveDb && getStoredToken()) {
+      const data = await apiTeacherImportReports(reportObjects);
+      setStore((prev) => ({
+        ...prev,
+        users: {
+          ...prev.users,
+          ...(data.students || {}),
+        },
+      }));
+      return data.importedCount;
+    }
     const res = importStudentReports(store, reportObjects);
     setStore(res.store);
     return res.importedCount;
+  };
+
+  const handleRefreshStudents = async () => {
+    if (backendInfo?.liveDb && getStoredToken()) {
+      const data = await apiTeacherStudents();
+      setStore((prev) => ({
+        ...prev,
+        users: {
+          ...prev.users,
+          ...(data.students || {}),
+        },
+      }));
+    }
+  };
+
+  const handlePasswordSubmit = async ({ currentPassword, newPassword, targetStudent }) => {
+    if (backendInfo?.liveDb && getStoredToken()) {
+      try {
+        const res = targetStudent
+          ? await apiResetStudentPassword(targetStudent.username, newPassword)
+          : await apiChangePassword({ currentPassword, newPassword });
+        return { ok: true, message: res.message };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    }
+    if (targetStudent) {
+      const res = resetStudentPasswordLocal(store, targetStudent.username, newPassword);
+      if (res.ok) setStore(res.store);
+      return res;
+    }
+    const res = changeAccountPassword(store, currentUsername, { currentPassword, newPassword });
+    if (res.ok) setStore(res.store);
+    return res;
   };
 
   const openProblemInJudge = (pid) => {
@@ -245,7 +393,22 @@ export default function App() {
               <Code2 className="w-5 h-5" />
             </div>
             <div className="leading-tight hidden sm:block">
-              <div className="font-black text-slate-900 text-sm tracking-tight">C++ HSG TP.HCM</div>
+              <div className="flex items-center gap-1.5">
+                <span className="font-black text-slate-900 text-sm tracking-tight">C++ HSG TP.HCM</span>
+                {backendInfo?.liveDb ? (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                    {backendInfo.mode === 'github-db'
+                      ? 'GitHub Live DB'
+                      : backendInfo.mode === 'cloudflare-d1'
+                      ? 'Cloud Live DB'
+                      : 'Live DB'}
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                    Cần bật DB / Local
+                  </span>
+                )}
+              </div>
               <div className="text-[10px] font-bold text-indigo-600 uppercase tracking-wider">
                 Themis OJ • 3D Lab
               </div>
@@ -298,6 +461,16 @@ export default function App() {
               </div>
             </div>
             <button
+              onClick={() => {
+                setResetTargetStudent(null);
+                setPwModalOpen(true);
+              }}
+              className="p-2 rounded-xl border border-slate-200 hover:bg-indigo-50 hover:text-indigo-600 hover:border-indigo-200 text-slate-600 transition"
+              title="Đổi mật khẩu"
+            >
+              <KeyRound className="w-4 h-4" />
+            </button>
+            <button
               onClick={handleLogout}
               className="p-2 rounded-xl border border-slate-200 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 text-slate-600 transition"
               title="Đăng xuất"
@@ -335,6 +508,17 @@ export default function App() {
                 </button>
               );
             })}
+            <button
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setResetTargetStudent(null);
+                setPwModalOpen(true);
+              }}
+              className="w-full flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-bold text-indigo-700 bg-indigo-50"
+            >
+              <KeyRound className="w-4 h-4" />
+              Đổi mật khẩu
+            </button>
           </div>
         )}
       </header>
@@ -383,9 +567,32 @@ export default function App() {
           />
         )}
         {activeTab === 'teacher' && currentUser.role === 'teacher' && (
-          <TeacherDashboardView store={store} onImportReports={handleImportReports} />
+          <TeacherDashboardView
+            store={store}
+            backendInfo={backendInfo}
+            onImportReports={handleImportReports}
+            onRefreshStudents={handleRefreshStudents}
+            onOpenSelfChangePassword={() => {
+              setResetTargetStudent(null);
+              setPwModalOpen(true);
+            }}
+            onOpenResetStudentPassword={(stu) => {
+              setResetTargetStudent(stu);
+              setPwModalOpen(true);
+            }}
+          />
         )}
       </main>
+
+      <ChangePasswordModal
+        open={pwModalOpen}
+        targetStudent={resetTargetStudent}
+        onClose={() => {
+          setPwModalOpen(false);
+          setResetTargetStudent(null);
+        }}
+        onSubmitPassword={handlePasswordSubmit}
+      />
 
       <footer className="border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-500">
         Hệ thống Ôn luyện C++ HSG THCS TP.HCM (14 Chuyên đề • 6 Mô phỏng 3D • 18 Đọc đề • 25 Bài OJ Themis • 6 Đề thi thử 20đ)

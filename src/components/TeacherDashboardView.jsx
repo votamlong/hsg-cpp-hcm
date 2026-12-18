@@ -8,15 +8,25 @@ import {
   BookOpen,
   Code2,
   Eye,
+  KeyRound,
+  RefreshCw,
 } from 'lucide-react';
 import { LESSONS } from '../data/lessons';
 import { DECODER_CASES } from '../data/decoderCases';
 import { PROBLEMS } from '../data/problems';
 
-export default function TeacherDashboardView({ store, onImportReports }) {
+export default function TeacherDashboardView({
+  store,
+  backendInfo,
+  onImportReports,
+  onRefreshStudents,
+  onOpenSelfChangePassword,
+  onOpenResetStudentPassword,
+}) {
   const fileInputRef = useRef(null);
   const [importMsg, setImportMsg] = useState('');
   const [selectedStudent, setSelectedStudent] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   const students = Object.values(store.users || {}).filter((u) => u.role !== 'teacher');
 
@@ -63,9 +73,20 @@ export default function TeacherDashboardView({ store, onImportReports }) {
         // skip invalid json
       }
     }
-    const count = onImportReports(parsedList);
+    const count = await onImportReports(parsedList);
     setImportMsg(`Đã nhập và cập nhật tiến độ thành công cho ${count} học sinh!`);
     e.target.value = '';
+  };
+
+  const handleRefresh = async () => {
+    if (!onRefreshStudents) return;
+    setRefreshing(true);
+    try {
+      await onRefreshStudents();
+      setImportMsg('Đã đồng bộ danh sách & điểm mới nhất của cả lớp!');
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const thirdPrizeReady = stats.filter((s) => s.bestExam >= 12).length;
@@ -89,7 +110,16 @@ export default function TeacherDashboardView({ store, onImportReports }) {
             Khi chạy trên PC phòng máy, dữ liệu tự đồng bộ. Khi học sinh tự học tại nhà qua GitHub Pages, các em bấm <em>"Xuất file báo cáo .json"</em> gửi Zalo/Classroom, thầy/cô chọn nhiều file cùng lúc ở nút bên phải để tổng hợp tức thì!
           </p>
         </div>
-        <div>
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenSelfChangePassword && (
+            <button
+              type="button"
+              onClick={onOpenSelfChangePassword}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs sm:text-sm border border-white/20 transition"
+            >
+              <KeyRound className="w-4 h-4" /> Đổi mật khẩu GV
+            </button>
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -106,6 +136,50 @@ export default function TeacherDashboardView({ store, onImportReports }) {
           </button>
         </div>
       </div>
+
+      {backendInfo?.initialized && (
+        backendInfo.liveDb ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-950">
+            <div>
+              <strong>
+                ✓ Đang bật Dữ liệu Sống (
+                {backendInfo.mode === 'github-db'
+                  ? `Lưu trực tiếp trên GitHub Repo${backendInfo.repo ? `: ${backendInfo.repo}` : ''}`
+                  : backendInfo.mode === 'cloudflare-d1'
+                  ? 'Cloudflare D1 Cloud'
+                  : 'Máy chủ Local PC'}
+                ):
+              </strong>{' '}
+              Học sinh tự đăng ký tài khoản và làm bài từ bất kỳ thiết bị nào đều tự động đồng bộ về bảng điểm Giáo viên.
+            </div>
+            {onRefreshStudents && (
+              <button
+                type="button"
+                disabled={refreshing}
+                onClick={handleRefresh}
+                className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                {refreshing ? 'Đang tải...' : 'Làm mới danh sách ngay'}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
+            <div className="font-bold text-sm">
+              ⚠ Chế độ Dữ liệu Tạm trên trình duyệt — Bật lưu Database Cách 2 trên GitHub để nhận tài khoản học sinh từ mọi nơi!
+            </div>
+            <p className="mt-1">
+              Để Worker <code className="font-mono font-bold">hsg-cpp-hcm</code> lưu toàn bộ học sinh &amp; bài chấm Themis lên kho riêng tư GitHub (<code className="font-mono font-bold">votamlong/hsg-cpp-db</code>):
+            </p>
+            <ol className="mt-1.5 list-decimal space-y-0.5 pl-5">
+              <li>Trên GitHub → <strong>Developer settings → Fine-grained tokens → Generate new token</strong>, chọn <strong>Only select repositories</strong> → <code className="font-mono font-bold">votamlong/hsg-cpp-db</code>, quyền <strong>Contents: Read and write</strong>.</li>
+              <li>Vào <strong>dash.cloudflare.com → Workers &amp; Pages → hsg-cpp-hcm → Settings → Runtime variables and secrets → + Add</strong>.</li>
+              <li>Chọn <strong>Type: Secret</strong>, <strong>Name:</strong> <code className="rounded bg-white px-1 font-mono font-bold">GITHUB_TOKEN</code>, dán token vào Value rồi bấm <strong>Deploy / Save</strong>.</li>
+            </ol>
+          </div>
+        )
+      )}
 
       {importMsg && (
         <div className="rounded-xl bg-emerald-50 border border-emerald-300 px-4 py-3 text-sm font-bold text-emerald-900 flex items-center gap-2">
@@ -192,12 +266,24 @@ export default function TeacherDashboardView({ store, onImportReports }) {
                     </div>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <button
-                      onClick={() => setSelectedStudent(row.user)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs transition"
-                    >
-                      <Eye className="w-3.5 h-3.5" /> Chi tiết
-                    </button>
+                    <div className="inline-flex items-center gap-1.5 justify-end">
+                      {onOpenResetStudentPassword && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenResetStudentPassword(row.user)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 font-bold text-xs transition"
+                          title="Đặt lại mật khẩu cho học sinh này"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" /> Đặt lại MK
+                        </button>
+                      )}
+                      <button
+                        onClick={() => setSelectedStudent(row.user)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs transition"
+                      >
+                        <Eye className="w-3.5 h-3.5" /> Chi tiết
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
