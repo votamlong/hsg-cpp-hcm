@@ -11,21 +11,29 @@ import {
   KeyRound,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
+  Award,
   Trash2,
   UserPlus,
 } from 'lucide-react';
 import { LESSONS } from '../data/lessons';
 import { DECODER_CASES } from '../data/decoderCases';
 import { PROBLEMS } from '../data/problems';
+import TeacherAiStudioPanel from './TeacherAiStudioPanel';
 
 export default function TeacherDashboardView({
   store,
+  allProblems = PROBLEMS,
+  customProblems = [],
   currentUsername,
   backendInfo,
   onImportReports,
   onRefreshStudents,
   onCreateTeacher,
   onDeleteTeacher,
+  onSaveCustomProblem,
+  onDeleteCustomProblem,
+  onOpenProblemInJudge,
   onOpenSelfChangePassword,
   onOpenResetStudentPassword,
   onOpenResetTeacherPassword,
@@ -63,7 +71,7 @@ export default function TeacherDashboardView({
     const readiness = Math.round(
       (lessonsDone / LESSONS.length) * 30 +
         (decodersDone / DECODER_CASES.length) * 25 +
-        (acCount / PROBLEMS.length) * 30 +
+        (acCount / Math.max(1, allProblems.length)) * 30 +
         Math.min(1, bestExam / 12) * 15
     );
     return {
@@ -236,7 +244,7 @@ export default function TeacherDashboardView({
         <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm">
           <div className="text-xs font-bold text-slate-500 uppercase">Trung bình số bài AC (Themis)</div>
           <div className="text-3xl font-black text-indigo-700 font-mono mt-1">
-            {avgAc} / {PROBLEMS.length}
+            {avgAc} / {allProblems.length}
           </div>
         </div>
         <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm">
@@ -247,7 +255,7 @@ export default function TeacherDashboardView({
         </div>
       </div>
 
-      {/* Sub-navigation between Students & Multi-Teacher Accounts */}
+      {/* Sub-navigation between Students, Selection Analytics, AI Author, & Multi-Teacher Accounts */}
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
@@ -260,6 +268,24 @@ export default function TeacherDashboardView({
         </button>
         <button
           type="button"
+          onClick={() => setSubTab('selection')}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+            subTab === 'selection' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <Award className="w-4 h-4" /> Tuyển chọn &amp; Tiến bộ HSG
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('ai-author')}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+            subTab === 'ai-author' ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <Sparkles className="w-4 h-4" /> AI Gemini Soạn Bài Tập ({customProblems.length})
+        </button>
+        <button
+          type="button"
           onClick={() => setSubTab('teachers')}
           className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
             subTab === 'teachers' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -268,6 +294,21 @@ export default function TeacherDashboardView({
           <ShieldCheck className="w-4 h-4" /> Quản lý Giáo viên ({teachers.length})
         </button>
       </div>
+
+      {/* AI Problem Authoring & HSG Selection Panels */}
+      {(subTab === 'ai-author' || subTab === 'selection') && (
+        <TeacherAiStudioPanel
+          mode={subTab}
+          store={store}
+          allProblems={allProblems}
+          customProblems={customProblems}
+          backendInfo={backendInfo}
+          onSaveCustomProblem={onSaveCustomProblem}
+          onDeleteCustomProblem={onDeleteCustomProblem}
+          onOpenProblemInJudge={onOpenProblemInJudge}
+          onSwitchToAiAuthor={() => setSubTab('ai-author')}
+        />
+      )}
 
       {/* Student Progress Table */}
       {subTab === 'students' && (
@@ -308,7 +349,7 @@ export default function TeacherDashboardView({
                     {row.decodersDone}/{DECODER_CASES.length}
                   </td>
                   <td className="px-4 py-3 font-mono font-bold text-emerald-700">
-                    {row.acCount}/{PROBLEMS.length}
+                    {row.acCount}/{allProblems.length}
                   </td>
                   <td className="px-4 py-3 font-mono font-extrabold">
                     <span className={row.bestExam >= 12 ? 'text-emerald-700' : 'text-amber-700'}>
@@ -503,7 +544,7 @@ export default function TeacherDashboardView({
       )}
 
       {/* Selected Student Detail Drawer/Card */}
-      {selectedStudent && (
+      {subTab === 'students' && selectedStudent && (
         <div className="rounded-2xl bg-white border-2 border-indigo-300 p-5 shadow-md space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div>
@@ -525,10 +566,10 @@ export default function TeacherDashboardView({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <div className="text-xs font-extrabold text-slate-600 uppercase mb-2 flex items-center gap-1.5">
-                <Code2 className="w-4 h-4 text-indigo-600" /> Kết quả {PROBLEMS.length} bài Themis
+                <Code2 className="w-4 h-4 text-indigo-600" /> Kết quả {allProblems.length} bài Themis
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {PROBLEMS.map((p) => {
+                {allProblems.map((p) => {
                   const sc = selectedStudent.progress?.problemScores?.[p.id];
                   return (
                     <div

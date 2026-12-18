@@ -5,6 +5,11 @@ import os from 'node:os';
 import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
+import {
+  analyzeTeamSelectionWithGemini,
+  generateHsgProblemWithGemini,
+  normalizeGeneratedProblem,
+} from '../worker/geminiAi.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -426,6 +431,7 @@ const server = http.createServer(async (req, res) => {
       liveDb: true,
       mode: 'local-themis',
       storeMode: 'local-pc',
+      hasServerGeminiKey: Boolean(process.env.GEMINI_API_KEY),
       compiler: GPP_PATH,
       gppVersion: GPP_VERSION,
       platform: process.platform,
@@ -619,6 +625,72 @@ const server = http.createServer(async (req, res) => {
     delete st.users[targetUsername];
     writeStore(st);
     return sendJson(res, 200, { ok: true, message: `Đã xóa tài khoản giáo viên @${targetUsername}.` });
+  }
+
+  if (url === '/api/problems' && req.method === 'GET') {
+    const st = getOrSeedLocalStore();
+    return sendJson(res, 200, { problems: st.customProblems || [] });
+  }
+
+  if (url === '/api/teacher/problems' && req.method === 'POST') {
+    const authUser = getLocalAuthUser(req);
+    if (!authUser || authUser.role !== 'teacher') return sendJson(res, 403, { error: 'Chỉ giáo viên mới có quyền giao bài.' });
+    const body = await readJsonBody(req);
+    const problem = normalizeGeneratedProblem(body.problem || body);
+    problem.createdBy = authUser.username;
+    const st = getOrSeedLocalStore();
+    st.customProblems = (st.customProblems || []).filter((p) => p.id !== problem.id);
+    st.customProblems.unshift(problem);
+    writeStore(st);
+    return sendJson(res, 201, { message: `Đã giao bài tập ${problem.id} — ${problem.title} cho cả lớp!`, problem, problems: st.customProblems });
+  }
+
+  const localDelProbMatch = url.match(/^\/api\/teacher\/problems\/([^/]+)$/);
+  if (localDelProbMatch && req.method === 'DELETE') {
+    const authUser = getLocalAuthUser(req);
+    if (!authUser || authUser.role !== 'teacher') return sendJson(res, 403, { error: 'Chỉ giáo viên mới có quyền xóa bài.' });
+    const probId = decodeURIComponent(localDelProbMatch[1]).toUpperCase();
+    const st = getOrSeedLocalStore();
+    st.customProblems = (st.customProblems || []).filter((p) => p.id !== probId);
+    writeStore(st);
+    return sendJson(res, 200, { ok: true, problems: st.customProblems });
+  }
+
+  if (url === '/api/teacher/ai/generate-problem' && req.method === 'POST') {
+    const authUser = getLocalAuthUser(req);
+    if (!authUser || authUser.role !== 'teacher') return sendJson(res, 403, { error: 'Chỉ giáo viên mới dùng được trợ lý AI.' });
+    const body = await readJsonBody(req);
+    try {
+      const result = await generateHsgProblemWithGemini({
+        apiKey: String(body.apiKey || process.env.GEMINI_API_KEY || '').trim(),
+        model: body.model || 'gemini-4-hydrogen',
+        topic: body.topic,
+        difficulty: body.difficulty,
+        numTests: body.numTests,
+        promptNote: body.promptNote,
+      });
+      return sendJson(res, 200, result);
+    } catch (e) {
+      return sendJson(res, 400, { error: e.message });
+    }
+  }
+
+  if (url === '/api/teacher/ai/analyze-students' && req.method === 'POST') {
+    const authUser = getLocalAuthUser(req);
+    if (!authUser || authUser.role !== 'teacher') return sendJson(res, 403, { error: 'Chỉ giáo viên mới dùng được phân tích AI.' });
+    const body = await readJsonBody(req);
+    try {
+      const result = await analyzeTeamSelectionWithGemini({
+        apiKey: String(body.apiKey || process.env.GEMINI_API_KEY || '').trim(),
+        model: body.model || 'gemini-4-hydrogen',
+        studentSummaries: body.studentSummaries || [],
+        quotaCount: body.quotaCount || 5,
+        customNotes: body.customNotes || '',
+      });
+      return sendJson(res, 200, result);
+    } catch (e) {
+      return sendJson(res, 400, { error: e.message });
+    }
   }
 
   if (url === '/api/store' && req.method === 'GET') {

@@ -143,6 +143,32 @@ async function run() {
   );
   assert.equal(delTea.status, 200);
 
+  // D1 custom problem publish + get
+  const pubRes = await worker.fetch(
+    new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/teacher/problems', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${teaLogin.token}` },
+      body: JSON.stringify({
+        problem: {
+          id: 'D1TESTAI',
+          title: 'Bài D1 AI Test',
+          topic: 'Số học',
+          difficulty: 'Cơ bản',
+          maxScore: 6,
+          timeLimitMs: 1000,
+          statement: 'In ra tổng 2 số.',
+          inputFormat: 'a, b',
+          outputFormat: 'a + b',
+          tests: [{ id: 'Test 01', subtask: 'Subtask 1', input: '2 3\n', expected: '5', points: 6, isSample: true }],
+        },
+      }),
+    }),
+    env
+  );
+  assert.equal(pubRes.status, 201);
+  const probList = await (await worker.fetch(new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/problems'), env)).json();
+  assert.ok(probList.problems.some((p) => p.id === 'D1TESTAI'));
+
   console.log('HSG C++ Cloudflare Worker + D1 test PASSED:', teaLogin.students.baotram8a2.fullName);
 }
 

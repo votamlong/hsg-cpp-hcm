@@ -46,6 +46,49 @@ async function run() {
     if (String(url).startsWith('https://api.github.com/')) {
       return mockFetch(url, opts);
     }
+    if (String(url).startsWith('https://generativelanguage.googleapis.com/')) {
+      const body = JSON.parse(opts.body || '{}');
+      assert.equal(body.model, 'gemini-4-hydrogen');
+      assert.equal(body.response_format?.mime_type, 'application/json');
+      const isAnalyze = String(body.input || '').includes('officialTeam');
+      const mockJson = isAnalyze
+        ? {
+            summaryOverview: 'Đội tuyển có 2 ứng viên sáng giá.',
+            officialTeam: [{ username: 'hoangnam9a1', fullName: 'Lê Hoàng Nam', reason: 'AC nhanh', strengths: 'Số học', focusAreas: 'DP' }],
+            reserveTeam: [{ username: 'quocbao', fullName: 'Trần Quốc Bảo (Mẫu)', reason: 'Có tiềm năng', potential: 'Cần thêm AC' }],
+            mostImproved: [{ username: 'hoangnam9a1', fullName: 'Lê Hoàng Nam', progressNote: 'Tiến bộ đều' }],
+            needSupport: [],
+            recommendedProblemsToAssign: [{ topic: 'Quy hoạch động (DP)', difficulty: 'Khá (Giải Ba)', why: 'Bổ sung kiến thức' }],
+          }
+        : {
+            id: 'TONGCHANAI',
+            title: 'Tổng số chẵn trong mảng (AI)',
+            topic: 'Mảng cộng dồn & Mảng hiệu',
+            difficulty: 'Khá (Giải Ba)',
+            maxScore: 6,
+            timeLimitMs: 1000,
+            statement: 'Tính tổng các phần tử chẵn.',
+            inputFormat: 'N và mảng N số.',
+            outputFormat: 'Một số nguyên.',
+            subtasks: ['Subtask 1: N <= 100'],
+            samples: [{ input: '3\n1 2 4', output: '6', note: '2 + 4 = 6' }],
+            diagnosis: { dataType: 'long long', dataStructure: 'Mảng', algorithm: 'Duyệt O(N)', clue: 'Kiểm tra % 2 == 0' },
+            hints: ['Duyệt qua từng phần tử', 'Dùng long long', 'Cộng khi a[i] % 2 == 0'],
+            solutionCode: '#include <bits/stdc++.h>\nusing namespace std;\nint main(){return 0;}',
+            tests: [
+              { id: 'Test 01', subtask: 'Subtask 1', input: '3\n1 2 4\n', expected: '6', points: 3, isSample: true },
+              { id: 'Test 02', subtask: 'Subtask 2', input: '2\n1 3\n', expected: '0', points: 3, isSample: false },
+            ],
+          };
+      return new Response(
+        JSON.stringify({
+          id: 'int_mock_1',
+          status: 'completed',
+          steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify(mockJson) }] }],
+        }),
+        { status: 200 }
+      );
+    }
     return origFetch(url, opts);
   };
 
@@ -219,6 +262,46 @@ async function run() {
       env
     );
     assert.equal(delTea.status, 200);
+
+    // AI Gemini generate problem + publish + list + analyze students
+    const genRes = await worker.fetch(
+      new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/teacher/ai/generate-problem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${teaLogin.token}` },
+        body: JSON.stringify({ apiKey: 'AIzaTestFakeKey', model: 'gemini-4-hydrogen', topic: 'Mảng cộng dồn & Mảng hiệu' }),
+      }),
+      env
+    );
+    assert.equal(genRes.status, 200);
+    const genData = await genRes.json();
+    assert.equal(genData.problem.id, 'TONGCHANAI');
+
+    const pubRes = await worker.fetch(
+      new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/teacher/problems', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${teaLogin.token}` },
+        body: JSON.stringify({ problem: genData.problem }),
+      }),
+      env
+    );
+    assert.equal(pubRes.status, 201);
+
+    const listProbRes = await (
+      await worker.fetch(new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/problems'), env)
+    ).json();
+    assert.ok(listProbRes.problems.some((p) => p.id === 'TONGCHANAI'));
+
+    const anaRes = await worker.fetch(
+      new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/teacher/ai/analyze-students', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${teaLogin.token}` },
+        body: JSON.stringify({ apiKey: 'AIzaTestFakeKey', studentSummaries: [{ username: 'hoangnam9a1', fullName: 'Lê Hoàng Nam' }], quotaCount: 3 }),
+      }),
+      env
+    );
+    assert.equal(anaRes.status, 200);
+    const anaData = await anaRes.json();
+    assert.equal(anaData.analysis.officialTeam[0].username, 'hoangnam9a1');
 
     console.log('HSG C++ GitHub Repo JSON Live DB test PASSED:', teaLogin.students.hoangnam9a1.fullName);
   } finally {

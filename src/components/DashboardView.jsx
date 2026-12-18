@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   BookOpen,
   Brain,
@@ -17,8 +17,10 @@ import { DECODER_CASES } from '../data/decoderCases';
 import { PROBLEMS } from '../data/problems';
 import { MOCK_EXAMS } from '../data/exams';
 import { exportStudentReport } from '../utils/storage';
+import { mergeAllProblems } from '../utils/studentAnalytics';
 
-export default function DashboardView({ user, onNavigate, onOpenProblem }) {
+export default function DashboardView({ user, customProblems = [], onNavigate, onOpenProblem }) {
+  const allProblems = useMemo(() => mergeAllProblems(PROBLEMS, customProblems), [customProblems]);
   const prog = user?.progress || {};
   const doneLessons = Object.keys(prog.completedLessons || {}).length;
   const masteredDecoders = Object.values(prog.decoderProgress || {}).filter((d) => d.score >= 3).length;
@@ -33,14 +35,14 @@ export default function DashboardView({ user, onNavigate, onOpenProblem }) {
   const readiness = Math.round(
     (doneLessons / LESSONS.length) * 30 +
       (masteredDecoders / DECODER_CASES.length) * 25 +
-      (acProblems / PROBLEMS.length) * 30 +
+      (acProblems / Math.max(1, allProblems.length)) * 30 +
       Math.min(1, bestExamScore / 12) * 15
   );
 
   // Smart Next Step recommendation
   const nextLesson = LESSONS.find((l) => !prog.completedLessons?.[l.id]);
   const nextDecoder = DECODER_CASES.find((d) => !(prog.decoderProgress?.[d.id]?.score >= 3));
-  const nextProblem = PROBLEMS.find((p) => prog.problemScores?.[p.id]?.verdict !== 'AC');
+  const nextProblem = allProblems.find((p) => prog.problemScores?.[p.id]?.verdict !== 'AC');
 
   const recentSubs = (prog.submissions || []).slice(0, 6);
 
@@ -152,7 +154,7 @@ export default function DashboardView({ user, onNavigate, onOpenProblem }) {
             <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 transition" />
           </div>
           <div className="text-2xl font-black text-slate-900 font-mono">
-            {acProblems}/{PROBLEMS.length}
+            {acProblems}/{allProblems.length}
           </div>
           <div className="text-sm font-bold text-slate-700 mt-0.5">Bài C++ đạt AC (Themis)</div>
           <div className="text-xs text-slate-500 mt-1">Chấm 8 Test chia 3 Subtask</div>

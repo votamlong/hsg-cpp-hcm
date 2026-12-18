@@ -80,6 +80,7 @@ export async function createInitialDb(hashPasswordFn) {
 
   return {
     version: 1,
+    customProblems: [],
     users: {
       giaovien: {
         username: 'giaovien',

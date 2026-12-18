@@ -6,6 +6,11 @@ import {
   sanitizeUser,
   todayStr
 } from './githubDb.js';
+import {
+  analyzeTeamSelectionWithGemini,
+  generateHsgProblemWithGemini,
+  normalizeGeneratedProblem,
+} from './geminiAi.js';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -141,6 +146,16 @@ async function ensureD1Ready(db) {
     )
     .run();
 
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS custom_problems (
+        id TEXT PRIMARY KEY,
+        data_json TEXT NOT NULL,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      )`
+    )
+    .run();
+
   const cntRow = await db.prepare('SELECT COUNT(*) as cnt FROM users').first();
   if (!cntRow || Number(cntRow.cnt) === 0) {
     const init = await createInitialDb(hashPassword);
@@ -194,6 +209,11 @@ async function getD1StudentsMap(db) {
   return map;
 }
 
+async function getD1CustomProblems(db) {
+  const res = await db.prepare('SELECT data_json FROM custom_problems ORDER BY created_at DESC').all();
+  return (res.results || []).map((r) => JSON.parse(r.data_json));
+}
+
 // =========================================================================
 // WORKER ENTRYPOINT
 // =========================================================================
@@ -218,6 +238,7 @@ export default {
             liveDb: Boolean(db || hasGithubDb),
             mode: dbMode,
             repo: hasGithubDb ? env.GITHUB_DB_REPO || 'votamlong/hsg-cpp-db' : null,
+            hasServerGeminiKey: Boolean(env.GEMINI_API_KEY),
             timestamp: new Date().toISOString(),
           },
           200,
@@ -343,7 +364,8 @@ export default {
           }
           const token = await signJwt({ username: user.username, role: user.role }, secret);
           const students = user.role === 'teacher' ? await getD1StudentsMap(db) : null;
-          return jsonResponse({ token, user, ...(students ? { students } : {}) }, 200, request);
+          const customProblems = await getD1CustomProblems(db);
+          return jsonResponse({ token, user, customProblems, ...(students ? { students } : {}) }, 200, request);
         }
 
         if (pathname === '/api/auth/me' && method === 'GET') {
@@ -352,7 +374,8 @@ export default {
           if (!row) return jsonResponse({ error: 'Không tìm thấy tài khoản.' }, 401, request);
           const user = rowToUserObj(row);
           const students = user.role === 'teacher' ? await getD1StudentsMap(db) : null;
-          return jsonResponse({ user, ...(students ? { students } : {}) }, 200, request);
+          const customProblems = await getD1CustomProblems(db);
+          return jsonResponse({ user, customProblems, ...(students ? { students } : {}) }, 200, request);
         }
 
         if (pathname === '/api/auth/change-password' && method === 'POST') {
@@ -539,6 +562,67 @@ export default {
           if (!t || t.role !== 'teacher') return jsonResponse({ error: 'Không tìm thấy tài khoản giáo viên.' }, 404, request);
           await db.prepare('DELETE FROM users WHERE username = ?').bind(targetUsername).run();
           return jsonResponse({ ok: true, message: `Đã xóa tài khoản giáo viên @${targetUsername}.` }, 200, request);
+        }
+
+        // CUSTOM / AI PROBLEMS & GEMINI AI ON D1
+        if (pathname === '/api/problems' && method === 'GET') {
+          return jsonResponse({ problems: await getD1CustomProblems(db) }, 200, request);
+        }
+
+        if (pathname === '/api/teacher/problems' && method === 'POST') {
+          if (!authUser || authUser.role !== 'teacher') {
+            return jsonResponse({ error: 'Chỉ giáo viên mới có quyền giao bài tập mới.' }, 403, request);
+          }
+          const body = await request.json();
+          const problem = normalizeGeneratedProblem(body.problem || body);
+          problem.createdBy = authUser.username;
+          await db
+            .prepare('INSERT OR REPLACE INTO custom_problems (id, data_json, created_at) VALUES (?, ?, CURRENT_TIMESTAMP)')
+            .bind(problem.id, JSON.stringify(problem))
+            .run();
+          const problems = await getD1CustomProblems(db);
+          return jsonResponse({ message: `Đã giao bài tập ${problem.id} — ${problem.title} cho cả lớp!`, problem, problems }, 201, request);
+        }
+
+        const delProbMatch = pathname.match(/^\/api\/teacher\/problems\/([^/]+)$/);
+        if (delProbMatch && method === 'DELETE') {
+          if (!authUser || authUser.role !== 'teacher') {
+            return jsonResponse({ error: 'Chỉ giáo viên mới có quyền xóa bài tập.' }, 403, request);
+          }
+          const probId = decodeURIComponent(delProbMatch[1]).toUpperCase();
+          await db.prepare('DELETE FROM custom_problems WHERE id = ?').bind(probId).run();
+          return jsonResponse({ ok: true, problems: await getD1CustomProblems(db) }, 200, request);
+        }
+
+        if (pathname === '/api/teacher/ai/generate-problem' && method === 'POST') {
+          if (!authUser || authUser.role !== 'teacher') {
+            return jsonResponse({ error: 'Chỉ giáo viên mới có quyền dùng trợ lý AI soạn đề.' }, 403, request);
+          }
+          const body = await request.json();
+          const res = await generateHsgProblemWithGemini({
+            apiKey: String(body.apiKey || env.GEMINI_API_KEY || '').trim(),
+            model: body.model || 'gemini-4-hydrogen',
+            topic: body.topic,
+            difficulty: body.difficulty,
+            numTests: body.numTests,
+            promptNote: body.promptNote,
+          });
+          return jsonResponse(res, 200, request);
+        }
+
+        if (pathname === '/api/teacher/ai/analyze-students' && method === 'POST') {
+          if (!authUser || authUser.role !== 'teacher') {
+            return jsonResponse({ error: 'Chỉ giáo viên mới có quyền phân tích tuyển chọn.' }, 403, request);
+          }
+          const body = await request.json();
+          const res = await analyzeTeamSelectionWithGemini({
+            apiKey: String(body.apiKey || env.GEMINI_API_KEY || '').trim(),
+            model: body.model || 'gemini-4-hydrogen',
+            studentSummaries: body.studentSummaries || [],
+            quotaCount: body.quotaCount || 5,
+            customNotes: body.customNotes || '',
+          });
+          return jsonResponse(res, 200, request);
         }
 
         return jsonResponse({ error: 'API endpoint not found' }, 404, request);

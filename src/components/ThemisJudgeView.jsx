@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Play,
   Send,
@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { PROBLEMS } from '../data/problems';
 import { checkJudgeHealth, judgeThemis, runSampleCode } from '../utils/judgeClient';
+import { mergeAllProblems } from '../utils/studentAnalytics';
 
 const VERDICT_STYLES = {
   AC: 'bg-emerald-100 text-emerald-800 border-emerald-300',
@@ -44,12 +45,14 @@ export default function ThemisJudgeView({
   initialProblemId,
   progress,
   store,
+  customProblems = [],
   onSaveDraft,
   onRecordSubmission,
   examMode = false,
   forcedProblemId = null,
 }) {
-  const [selectedId, setSelectedId] = useState(forcedProblemId || initialProblemId || PROBLEMS[0].id);
+  const problemList = useMemo(() => mergeAllProblems(PROBLEMS, customProblems), [customProblems]);
+  const [selectedId, setSelectedId] = useState(forcedProblemId || initialProblemId || problemList[0]?.id);
   const [ojMode, setOjMode] = useState('ide'); // 'ide' | 'table' | 'rank'
   const [searchQuery, setSearchQuery] = useState('');
   const [filterDiff, setFilterDiff] = useState('ALL');
@@ -57,7 +60,7 @@ export default function ThemisJudgeView({
   const [hideTags, setHideTags] = useState(false);
   const [health, setHealth] = useState({ mode: 'checking', label: 'Đang kiểm tra máy chấm...' });
 
-  const problem = PROBLEMS.find((p) => p.id === (forcedProblemId || selectedId)) || PROBLEMS[0];
+  const problem = problemList.find((p) => p.id === (forcedProblemId || selectedId)) || problemList[0];
 
   const [code, setCode] = useState('');
   const [customInput, setCustomInput] = useState('');
@@ -163,7 +166,7 @@ export default function ThemisJudgeView({
   const problemSubs = (progress?.submissions || []).filter((s) => s.problemId === problem.id);
   const bestRec = progress?.problemScores?.[problem.id];
 
-  const filteredProblems = PROBLEMS.filter((p) => {
+  const filteredProblems = problemList.filter((p) => {
     if (filterDiff !== 'ALL' && !p.difficulty.includes(filterDiff)) return false;
     const rec = progress?.problemScores?.[p.id];
     if (filterStatus === 'AC' && rec?.verdict !== 'AC') return false;
@@ -216,7 +219,7 @@ export default function ThemisJudgeView({
             <div className="flex items-center gap-2">
               <FileCode2 className="w-5 h-5 text-indigo-600" />
               <h2 className="font-extrabold text-slate-900 text-base">
-                Online Judge Themis — Kho {PROBLEMS.length} Bài Tập C++ (200 Bộ Test)
+                Online Judge Themis — Kho {problemList.length} Bài Tập C++
               </h2>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
@@ -234,7 +237,7 @@ export default function ThemisJudgeView({
                   ojMode === 'table' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <Table2 className="w-3.5 h-3.5" /> Bảng bài tập OJ ({PROBLEMS.length})
+                <Table2 className="w-3.5 h-3.5" /> Bảng bài tập OJ ({problemList.length})
               </button>
               <button
                 onClick={() => setOjMode('rank')}
@@ -249,7 +252,7 @@ export default function ThemisJudgeView({
 
           {ojMode === 'ide' && (
             <div className="flex gap-2 overflow-x-auto pb-1">
-              {PROBLEMS.map((p) => {
+              {problemList.map((p) => {
                 const active = p.id === problem.id;
                 const rec = progress?.problemScores?.[p.id];
                 return (
@@ -263,8 +266,19 @@ export default function ThemisJudgeView({
                     }`}
                   >
                     <div>
-                      <div className={`font-mono text-xs font-extrabold ${active ? 'text-amber-300' : 'text-indigo-600'}`}>
-                        {p.id}
+                      <div className="flex items-center gap-1.5">
+                        <span className={`font-mono text-xs font-extrabold ${active ? 'text-amber-300' : 'text-indigo-600'}`}>
+                          {p.id}
+                        </span>
+                        {p.isCustomAi && (
+                          <span
+                            className={`rounded px-1 py-0.5 text-[9px] font-bold ${
+                              active ? 'bg-white/20 text-white' : 'bg-violet-100 text-violet-700'
+                            }`}
+                          >
+                            GV/AI
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs font-semibold max-w-[155px] truncate">{p.title}</div>
                     </div>
@@ -355,7 +369,14 @@ export default function ThemisJudgeView({
                   const rec = progress?.problemScores?.[p.id];
                   return (
                     <tr key={p.id} className="hover:bg-indigo-50/40">
-                      <td className="px-3.5 py-2.5 font-mono font-extrabold text-indigo-700">{p.id}</td>
+                      <td className="px-3.5 py-2.5 font-mono font-extrabold text-indigo-700">
+                        {p.id}
+                        {p.isCustomAi && (
+                          <span className="ml-1.5 rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-bold text-violet-700">
+                            GV/AI
+                          </span>
+                        )}
+                      </td>
                       <td className="px-3.5 py-2.5 font-bold text-slate-900">{p.title}</td>
                       {!hideTags && (
                         <td className="px-3.5 py-2.5">
@@ -407,7 +428,7 @@ export default function ThemisJudgeView({
                 <Trophy className="w-5 h-5 text-amber-500" /> Bảng Xếp Hạng Đội Tuyển HSG C++ (kiểu CLUE OJ)
               </h3>
               <p className="text-xs text-slate-500">
-                Xếp hạng theo Tổng điểm Themis tích lũy trên {PROBLEMS.length} bài tập & Điểm thi thử TP.HCM.
+                Xếp hạng theo Tổng điểm Themis tích lũy trên {problemList.length} bài tập & Điểm thi thử TP.HCM.
               </p>
             </div>
           </div>
@@ -438,7 +459,7 @@ export default function ThemisJudgeView({
                       {row.grade} • {row.school}
                     </td>
                     <td className="px-4 py-3 font-mono font-bold text-emerald-700">
-                      {row.ac}/{PROBLEMS.length}
+                      {row.ac}/{problemList.length}
                     </td>
                     <td className="px-4 py-3 font-mono font-extrabold text-indigo-700">{row.pts}đ</td>
                     <td className="px-4 py-3 font-mono font-bold text-amber-700">{row.bestExam}/20đ</td>

@@ -1,5 +1,28 @@
+import {
+  analyzeTeamSelectionWithGemini,
+  generateHsgProblemWithGemini,
+} from '../../worker/geminiAi.js';
+
 const TOKEN_KEY = 'hsg_cpp_hcm_token_v1';
+const GEMINI_KEY_STORAGE = 'hsg_cpp_hcm_gemini_key_v1';
 const CLOUD_WORKER_URL = 'https://hsg-cpp-hcm.votamlong.workers.dev';
+
+export function getSavedGeminiKey() {
+  try {
+    return localStorage.getItem(GEMINI_KEY_STORAGE) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setSavedGeminiKey(key) {
+  try {
+    if (key) localStorage.setItem(GEMINI_KEY_STORAGE, String(key).trim());
+    else localStorage.removeItem(GEMINI_KEY_STORAGE);
+  } catch {
+    // ignore
+  }
+}
 
 let backendState = {
   initialized: false,
@@ -59,6 +82,7 @@ export async function initBackendMode() {
               liveDb: true,
               mode: data.mode || 'github-db',
               repo: data.repo || null,
+              hasServerGeminiKey: Boolean(data.hasServerGeminiKey),
               apiBase: base,
             };
             return backendState;
@@ -167,4 +191,43 @@ export async function apiDeleteTeacherAccount(username) {
   return apiFetch(`/api/teacher/teachers/${encodeURIComponent(username)}`, {
     method: 'DELETE',
   });
+}
+
+export async function apiGetCustomProblems() {
+  return apiFetch('/api/problems');
+}
+
+export async function apiSaveCustomProblem(problem) {
+  return apiFetch('/api/teacher/problems', {
+    method: 'POST',
+    body: JSON.stringify({ problem }),
+  });
+}
+
+export async function apiDeleteCustomProblem(problemId) {
+  return apiFetch(`/api/teacher/problems/${encodeURIComponent(problemId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function apiGenerateAiProblem(payload) {
+  await initBackendMode();
+  if (backendState.liveDb && getStoredToken()) {
+    return apiFetch('/api/teacher/ai/generate-problem', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+  return generateHsgProblemWithGemini(payload);
+}
+
+export async function apiAnalyzeTeamSelection(payload) {
+  await initBackendMode();
+  if (backendState.liveDb && getStoredToken()) {
+    return apiFetch('/api/teacher/ai/analyze-students', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+  return analyzeTeamSelectionWithGemini(payload);
 }

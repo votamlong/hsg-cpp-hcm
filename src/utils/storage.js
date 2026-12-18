@@ -462,3 +462,18 @@ export function deleteTeacherLocal(store, currentUsername, targetUsername) {
   saveStore(nextStore);
   return { ok: true, store: nextStore, message: `Đã xóa tài khoản giáo viên @${targetUsername}.` };
 }
+
+export function saveCustomProblemLocal(store, rawProblem) {
+  const list = Array.isArray(store.customProblems) ? store.customProblems : [];
+  const nextList = [rawProblem, ...list.filter((p) => p.id !== rawProblem.id)];
+  const nextStore = { ...store, customProblems: nextList };
+  saveStore(nextStore);
+  return { ok: true, store: nextStore, problem: rawProblem, problems: nextList };
+}
+
+export function deleteCustomProblemLocal(store, problemId) {
+  const nextList = (store.customProblems || []).filter((p) => p.id !== problemId);
+  const nextStore = { ...store, customProblems: nextList };
+  saveStore(nextStore);
+  return { ok: true, store: nextStore, problems: nextList };
+}

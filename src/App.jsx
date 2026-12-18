@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   BookOpen,
@@ -28,6 +28,8 @@ import {
   createTeacherLocal,
   resetTeacherPasswordLocal,
   deleteTeacherLocal,
+  saveCustomProblemLocal,
+  deleteCustomProblemLocal,
 } from './utils/storage';
 import {
   initBackendMode,
@@ -46,7 +48,12 @@ import {
   apiCreateTeacherAccount,
   apiResetTeacherAccountPassword,
   apiDeleteTeacherAccount,
+  apiGetCustomProblems,
+  apiSaveCustomProblem,
+  apiDeleteCustomProblem,
 } from './utils/cloudApi';
+import { PROBLEMS } from './data/problems';
+import { mergeAllProblems } from './utils/studentAnalytics';
 import { checkJudgeHealth } from './utils/judgeClient';
 import AuthScreen from './components/AuthScreen';
 import DashboardView from './components/DashboardView';
@@ -100,6 +107,7 @@ export default function App() {
             if (me?.user) {
               setStore((prev) => ({
                 ...prev,
+                customProblems: me.customProblems || prev.customProblems || [],
                 users: {
                   ...prev.users,
                   ...(me.students || {}),
@@ -118,6 +126,14 @@ export default function App() {
             setCurrentUsername('');
             setSavedSessionUsername('');
           }
+        } else {
+          apiGetCustomProblems()
+            .then((d) => {
+              if (Array.isArray(d?.problems)) {
+                setStore((prev) => ({ ...prev, customProblems: d.problems }));
+              }
+            })
+            .catch(() => {});
         }
       } else {
         syncStoreFromLocalServer().then((merged) => setStore(merged));
@@ -125,6 +141,7 @@ export default function App() {
     });
   }, []);
 
+  const allProblems = useMemo(() => mergeAllProblems(PROBLEMS, store.customProblems || []), [store.customProblems]);
   const currentUser = currentUsername ? store.users?.[currentUsername] : null;
 
   const handleLogin = async (creds) => {
@@ -136,6 +153,7 @@ export default function App() {
         setStoredToken(data.token);
         setStore((prev) => ({
           ...prev,
+          customProblems: data.customProblems || prev.customProblems || [],
           users: {
             ...prev.users,
             ...(data.students || {}),
@@ -405,6 +423,36 @@ export default function App() {
     return res;
   };
 
+  const handleSaveCustomProblem = async (problem) => {
+    if (backendInfo?.liveDb && getStoredToken()) {
+      try {
+        const res = await apiSaveCustomProblem(problem);
+        setStore((prev) => ({ ...prev, customProblems: res.problems || prev.customProblems || [] }));
+        return { ok: true, message: res.message };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    }
+    const res = saveCustomProblemLocal(store, problem);
+    if (res.ok) setStore(res.store);
+    return { ok: true, message: `Đã giao bài ${problem.id} — ${problem.title} cho cả lớp!` };
+  };
+
+  const handleDeleteCustomProblem = async (problemId) => {
+    if (backendInfo?.liveDb && getStoredToken()) {
+      try {
+        const res = await apiDeleteCustomProblem(problemId);
+        setStore((prev) => ({ ...prev, customProblems: res.problems || [] }));
+        return { ok: true };
+      } catch {
+        return { ok: false };
+      }
+    }
+    const res = deleteCustomProblemLocal(store, problemId);
+    if (res.ok) setStore(res.store);
+    return { ok: true };
+  };
+
   const handlePasswordSubmit = async ({ currentPassword, newPassword, targetStudent, targetAccount }) => {
     const target = targetAccount || targetStudent;
     if (backendInfo?.liveDb && getStoredToken()) {
@@ -603,6 +651,7 @@ export default function App() {
         {activeTab === 'dashboard' && (
           <DashboardView
             user={currentUser}
+            customProblems={store.customProblems || []}
             onNavigate={(tab) => setActiveTab(tab)}
             onOpenProblem={openProblemInJudge}
           />
@@ -629,6 +678,7 @@ export default function App() {
             initialProblemId={activeProblemId}
             progress={currentUser.progress}
             store={store}
+            customProblems={store.customProblems || []}
             onSaveDraft={handleSaveDraft}
             onRecordSubmission={handleRecordSubmission}
           />
@@ -644,12 +694,17 @@ export default function App() {
         {activeTab === 'teacher' && currentUser.role === 'teacher' && (
           <TeacherDashboardView
             store={store}
+            allProblems={allProblems}
+            customProblems={store.customProblems || []}
             currentUsername={currentUsername}
             backendInfo={backendInfo}
             onImportReports={handleImportReports}
             onRefreshStudents={handleRefreshStudents}
             onCreateTeacher={handleCreateTeacher}
             onDeleteTeacher={handleDeleteTeacher}
+            onSaveCustomProblem={handleSaveCustomProblem}
+            onDeleteCustomProblem={handleDeleteCustomProblem}
+            onOpenProblemInJudge={openProblemInJudge}
             onOpenSelfChangePassword={() => {
               setResetTargetStudent(null);
               setPwModalOpen(true);
