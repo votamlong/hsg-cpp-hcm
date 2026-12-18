@@ -454,6 +454,93 @@ export default {
           );
         }
 
+        // TEACHER: MULTI-TEACHER ACCOUNT MANAGEMENT
+        if (pathname === '/api/teacher/teachers' && method === 'GET') {
+          if (!authUser || authUser.role !== 'teacher') {
+            return jsonResponse({ error: 'Chỉ giáo viên mới xem được danh sách giáo viên.' }, 403, request);
+          }
+          const resRows = await db.prepare("SELECT * FROM users WHERE role = 'teacher'").all();
+          const teachers = (resRows.results || []).map((r) => rowToUserObj(r));
+          return jsonResponse({ teachers }, 200, request);
+        }
+
+        if (pathname === '/api/teacher/teachers' && method === 'POST') {
+          if (!authUser || authUser.role !== 'teacher') {
+            return jsonResponse({ error: 'Chỉ giáo viên mới có quyền thêm tài khoản giáo viên.' }, 403, request);
+          }
+          const body = await request.json();
+          const cleanUser = String(body.username || '')
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9_.-]/g, '');
+          const fullName = String(body.fullName || '').trim();
+          const password = String(body.password || '');
+          if (cleanUser.length < 3) {
+            return jsonResponse({ error: 'Tên đăng nhập giáo viên cần ít nhất 3 ký tự (chữ không dấu, số, _ . -).' }, 400, request);
+          }
+          if (fullName.length < 2) {
+            return jsonResponse({ error: 'Vui lòng nhập đầy đủ Họ và tên giáo viên.' }, 400, request);
+          }
+          if (password.length < 4) {
+            return jsonResponse({ error: 'Mật khẩu khởi tạo cần ít nhất 4 ký tự.' }, 400, request);
+          }
+          const exists = await db.prepare('SELECT username FROM users WHERE username = ?').bind(cleanUser).first();
+          if (exists) return jsonResponse({ error: 'Tên đăng nhập này đã tồn tại.' }, 409, request);
+
+          const passwordHash = await hashPassword(password);
+          const progress = createEmptyProgress();
+          const createdAt = new Date().toISOString();
+          const school = String(body.school || 'THCS TP.HCM').trim();
+          const grade = String(body.grade || 'GV phụ trách').trim();
+          await db
+            .prepare(
+              'INSERT INTO users (username, password_hash, full_name, role, school, grade, target, progress_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            )
+            .bind(cleanUser, passwordHash, fullName, 'teacher', school, grade, 'Giải Ba TP.HCM', JSON.stringify(progress), createdAt)
+            .run();
+          const teacher = sanitizeUser({ username: cleanUser, fullName, role: 'teacher', school, grade, target: 'Giải Ba TP.HCM', createdAt, progress });
+          return jsonResponse(
+            { message: `Đã tạo tài khoản giáo viên ${teacher.fullName} (@${teacher.username}).`, teacher },
+            201,
+            request
+          );
+        }
+
+        const resetTeaMatch = pathname.match(/^\/api\/teacher\/teachers\/([^/]+)\/reset-password$/);
+        if (resetTeaMatch && method === 'POST') {
+          if (!authUser || authUser.role !== 'teacher') {
+            return jsonResponse({ error: 'Chỉ giáo viên mới có quyền đặt lại mật khẩu.' }, 403, request);
+          }
+          const targetUsername = decodeURIComponent(resetTeaMatch[1]).trim().toLowerCase();
+          const { newPassword } = await request.json();
+          if (!newPassword || String(newPassword).length < 4) {
+            return jsonResponse({ error: 'Mật khẩu mới phải có ít nhất 4 ký tự.' }, 400, request);
+          }
+          const t = await db.prepare('SELECT username, full_name, role FROM users WHERE username = ?').bind(targetUsername).first();
+          if (!t || t.role !== 'teacher') return jsonResponse({ error: 'Không tìm thấy tài khoản giáo viên.' }, 404, request);
+          const nextHash = await hashPassword(String(newPassword));
+          await db.prepare('UPDATE users SET password_hash = ? WHERE username = ?').bind(nextHash, targetUsername).run();
+          return jsonResponse({ message: `Đã đặt lại mật khẩu cho giáo viên ${t.full_name} (@${t.username}).` }, 200, request);
+        }
+
+        const delTeaMatch = pathname.match(/^\/api\/teacher\/teachers\/([^/]+)$/);
+        if (delTeaMatch && method === 'DELETE') {
+          if (!authUser || authUser.role !== 'teacher') {
+            return jsonResponse({ error: 'Chỉ giáo viên mới có quyền xóa tài khoản giáo viên.' }, 403, request);
+          }
+          const targetUsername = decodeURIComponent(delTeaMatch[1]).trim().toLowerCase();
+          if (targetUsername === authUser.username) {
+            return jsonResponse({ error: 'Không thể tự xóa tài khoản đang đăng nhập.' }, 400, request);
+          }
+          if (targetUsername === 'giaovien') {
+            return jsonResponse({ error: 'Không thể xóa tài khoản giáo viên quản trị gốc (giaovien).' }, 400, request);
+          }
+          const t = await db.prepare('SELECT username, role FROM users WHERE username = ?').bind(targetUsername).first();
+          if (!t || t.role !== 'teacher') return jsonResponse({ error: 'Không tìm thấy tài khoản giáo viên.' }, 404, request);
+          await db.prepare('DELETE FROM users WHERE username = ?').bind(targetUsername).run();
+          return jsonResponse({ ok: true, message: `Đã xóa tài khoản giáo viên @${targetUsername}.` }, 200, request);
+        }
+
         return jsonResponse({ error: 'API endpoint not found' }, 404, request);
       } catch (err) {
         return jsonResponse({ error: err.message || 'Lỗi máy chủ Cloudflare Worker.' }, 500, request);

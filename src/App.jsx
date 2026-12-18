@@ -25,6 +25,9 @@ import {
   importStudentReports,
   changeAccountPassword,
   resetStudentPasswordLocal,
+  createTeacherLocal,
+  resetTeacherPasswordLocal,
+  deleteTeacherLocal,
 } from './utils/storage';
 import {
   initBackendMode,
@@ -39,6 +42,10 @@ import {
   apiTeacherStudents,
   apiTeacherImportReports,
   apiResetStudentPassword,
+  apiTeacherAccounts,
+  apiCreateTeacherAccount,
+  apiResetTeacherAccountPassword,
+  apiDeleteTeacherAccount,
 } from './utils/cloudApi';
 import { checkJudgeHealth } from './utils/judgeClient';
 import AuthScreen from './components/AuthScreen';
@@ -63,6 +70,24 @@ export default function App() {
   const [resetTargetStudent, setResetTargetStudent] = useState(null);
   const draftSyncTimerRef = useRef(null);
 
+  const syncTeachersIntoStore = async () => {
+    if (!getStoredToken()) return;
+    try {
+      const { teachers } = await apiTeacherAccounts();
+      if (Array.isArray(teachers)) {
+        const teaMap = Object.fromEntries(teachers.map((t) => [t.username, t]));
+        setStore((prev) => {
+          const onlyStudents = Object.fromEntries(
+            Object.entries(prev.users || {}).filter(([, u]) => u.role !== 'teacher')
+          );
+          return { ...prev, users: { ...onlyStudents, ...teaMap } };
+        });
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
     checkJudgeHealth().then(setHealth);
     initBackendMode().then(async (info) => {
@@ -83,7 +108,10 @@ export default function App() {
               }));
               setCurrentUsername(me.user.username);
               setSavedSessionUsername(me.user.username);
-              if (me.user.role === 'teacher') setActiveTab('teacher');
+              if (me.user.role === 'teacher') {
+                setActiveTab('teacher');
+                syncTeachersIntoStore();
+              }
             }
           } catch {
             setStoredToken('');
@@ -117,6 +145,7 @@ export default function App() {
         setCurrentUsername(data.user.username);
         setSavedSessionUsername(data.user.username);
         setActiveTab(data.user.role === 'teacher' ? 'teacher' : 'dashboard');
+        if (data.user.role === 'teacher') syncTeachersIntoStore();
         return { ok: true, user: data.user };
       } catch (err) {
         return { ok: false, error: err.message };
@@ -333,22 +362,68 @@ export default function App() {
           ...(data.students || {}),
         },
       }));
+      await syncTeachersIntoStore();
     }
   };
 
-  const handlePasswordSubmit = async ({ currentPassword, newPassword, targetStudent }) => {
+  const handleCreateTeacher = async (payload) => {
     if (backendInfo?.liveDb && getStoredToken()) {
       try {
-        const res = targetStudent
-          ? await apiResetStudentPassword(targetStudent.username, newPassword)
+        const res = await apiCreateTeacherAccount(payload);
+        if (res.teacher) {
+          setStore((prev) => ({
+            ...prev,
+            users: { ...prev.users, [res.teacher.username]: res.teacher },
+          }));
+        }
+        return { ok: true, message: res.message };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    }
+    const res = createTeacherLocal(store, payload);
+    if (res.ok) setStore(res.store);
+    return res;
+  };
+
+  const handleDeleteTeacher = async (targetUsername) => {
+    if (backendInfo?.liveDb && getStoredToken()) {
+      try {
+        const res = await apiDeleteTeacherAccount(targetUsername);
+        setStore((prev) => {
+          const nextUsers = { ...prev.users };
+          delete nextUsers[targetUsername];
+          return { ...prev, users: nextUsers };
+        });
+        return { ok: true, message: res.message };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    }
+    const res = deleteTeacherLocal(store, currentUsername, targetUsername);
+    if (res.ok) setStore(res.store);
+    return res;
+  };
+
+  const handlePasswordSubmit = async ({ currentPassword, newPassword, targetStudent, targetAccount }) => {
+    const target = targetAccount || targetStudent;
+    if (backendInfo?.liveDb && getStoredToken()) {
+      try {
+        const res = target
+          ? target.role === 'teacher'
+            ? await apiResetTeacherAccountPassword(target.username, newPassword)
+            : await apiResetStudentPassword(target.username, newPassword)
           : await apiChangePassword({ currentPassword, newPassword });
         return { ok: true, message: res.message };
       } catch (err) {
         return { ok: false, error: err.message };
       }
     }
-    if (targetStudent) {
-      const res = resetStudentPasswordLocal(store, targetStudent.username, newPassword);
+    if (target) {
+      const res =
+        target.role === 'teacher'
+          ? resetTeacherPasswordLocal(store, target.username, newPassword)
+          : resetStudentPasswordLocal(store, target.username, newPassword);
       if (res.ok) setStore(res.store);
       return res;
     }
@@ -569,15 +644,22 @@ export default function App() {
         {activeTab === 'teacher' && currentUser.role === 'teacher' && (
           <TeacherDashboardView
             store={store}
+            currentUsername={currentUsername}
             backendInfo={backendInfo}
             onImportReports={handleImportReports}
             onRefreshStudents={handleRefreshStudents}
+            onCreateTeacher={handleCreateTeacher}
+            onDeleteTeacher={handleDeleteTeacher}
             onOpenSelfChangePassword={() => {
               setResetTargetStudent(null);
               setPwModalOpen(true);
             }}
             onOpenResetStudentPassword={(stu) => {
-              setResetTargetStudent(stu);
+              setResetTargetStudent({ ...stu, role: stu.role || 'student' });
+              setPwModalOpen(true);
+            }}
+            onOpenResetTeacherPassword={(tea) => {
+              setResetTargetStudent({ ...tea, role: 'teacher' });
               setPwModalOpen(true);
             }}
           />
@@ -586,7 +668,7 @@ export default function App() {
 
       <ChangePasswordModal
         open={pwModalOpen}
-        targetStudent={resetTargetStudent}
+        targetAccount={resetTargetStudent}
         onClose={() => {
           setPwModalOpen(false);
           setResetTargetStudent(null);

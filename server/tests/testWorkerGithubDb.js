@@ -172,6 +172,54 @@ async function run() {
     );
     assert.equal(stuAfterReset.status, 200);
 
+    // Multi-teacher create, login, list, reset-password, delete
+    const createTea = await worker.fetch(
+      new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/teacher/teachers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${teaLogin.token}` },
+        body: JSON.stringify({
+          username: 'gv_thuan',
+          password: 'gvThuan2026',
+          fullName: 'Thầy Phạm Minh Thuận',
+          school: 'THCS Bình Tân',
+          grade: 'Tổ Tin học',
+        }),
+      }),
+      env
+    );
+    assert.equal(createTea.status, 201);
+
+    const loginTea2 = await (
+      await worker.fetch(
+        new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: 'gv_thuan', password: 'gvThuan2026' }),
+        }),
+        env
+      )
+    ).json();
+    assert.equal(loginTea2.user.role, 'teacher');
+
+    const teaList = await (
+      await worker.fetch(
+        new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/teacher/teachers', {
+          headers: { Authorization: `Bearer ${loginTea2.token}` },
+        }),
+        env
+      )
+    ).json();
+    assert.ok(teaList.teachers.some((t) => t.username === 'gv_thuan'));
+
+    const delTea = await worker.fetch(
+      new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/teacher/teachers/gv_thuan', {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${teaLogin.token}` },
+      }),
+      env
+    );
+    assert.equal(delTea.status, 200);
+
     console.log('HSG C++ GitHub Repo JSON Live DB test PASSED:', teaLogin.students.hoangnam9a1.fullName);
   } finally {
     globalThis.fetch = origFetch;

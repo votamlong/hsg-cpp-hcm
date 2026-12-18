@@ -144,3 +144,27 @@ export async function apiResetStudentPassword(username, newPassword) {
     body: JSON.stringify({ newPassword }),
   });
 }
+
+export async function apiTeacherAccounts() {
+  return apiFetch('/api/teacher/teachers');
+}
+
+export async function apiCreateTeacherAccount(payload) {
+  return apiFetch('/api/teacher/teachers', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function apiResetTeacherAccountPassword(username, newPassword) {
+  return apiFetch(`/api/teacher/teachers/${encodeURIComponent(username)}/reset-password`, {
+    method: 'POST',
+    body: JSON.stringify({ newPassword }),
+  });
+}
+
+export async function apiDeleteTeacherAccount(username) {
+  return apiFetch(`/api/teacher/teachers/${encodeURIComponent(username)}`, {
+    method: 'DELETE',
+  });
+}

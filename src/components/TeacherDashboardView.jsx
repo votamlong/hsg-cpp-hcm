@@ -10,6 +10,9 @@ import {
   Eye,
   KeyRound,
   RefreshCw,
+  ShieldCheck,
+  Trash2,
+  UserPlus,
 } from 'lucide-react';
 import { LESSONS } from '../data/lessons';
 import { DECODER_CASES } from '../data/decoderCases';
@@ -17,18 +20,32 @@ import { PROBLEMS } from '../data/problems';
 
 export default function TeacherDashboardView({
   store,
+  currentUsername,
   backendInfo,
   onImportReports,
   onRefreshStudents,
+  onCreateTeacher,
+  onDeleteTeacher,
   onOpenSelfChangePassword,
   onOpenResetStudentPassword,
+  onOpenResetTeacherPassword,
 }) {
   const fileInputRef = useRef(null);
+  const [subTab, setSubTab] = useState('students');
   const [importMsg, setImportMsg] = useState('');
+  const [teacherErr, setTeacherErr] = useState('');
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [teacherForm, setTeacherForm] = useState({
+    fullName: '',
+    school: 'THCS TP.HCM',
+    grade: 'Tổ Tin học THCS',
+    username: '',
+    password: '',
+  });
 
   const students = Object.values(store.users || {}).filter((u) => u.role !== 'teacher');
+  const teachers = Object.values(store.users || {}).filter((u) => u.role === 'teacher');
 
   const stats = students.map((st) => {
     const p = st.progress || {};
@@ -87,6 +104,29 @@ export default function TeacherDashboardView({
     } finally {
       setRefreshing(false);
     }
+  };
+
+  const handleCreateTeacherSubmit = async (e) => {
+    e.preventDefault();
+    if (!onCreateTeacher) return;
+    setTeacherErr('');
+    setImportMsg('');
+    const res = await onCreateTeacher(teacherForm);
+    if (!res?.ok) {
+      setTeacherErr(res?.error || 'Không thể tạo tài khoản giáo viên.');
+    } else {
+      setImportMsg(res.message || 'Đã tạo tài khoản giáo viên mới thành công!');
+      setTeacherForm({ fullName: '', school: 'THCS TP.HCM', grade: 'Tổ Tin học THCS', username: '', password: '' });
+    }
+  };
+
+  const handleDeleteTeacherClick = async (t) => {
+    if (!onDeleteTeacher) return;
+    setTeacherErr('');
+    setImportMsg('');
+    const res = await onDeleteTeacher(t.username);
+    if (!res?.ok) setTeacherErr(res?.error || 'Không thể xóa tài khoản giáo viên.');
+    else setImportMsg(res.message || `Đã xóa tài khoản @${t.username}.`);
   };
 
   const thirdPrizeReady = stats.filter((s) => s.bestExam >= 12).length;
@@ -207,7 +247,30 @@ export default function TeacherDashboardView({
         </div>
       </div>
 
+      {/* Sub-navigation between Students & Multi-Teacher Accounts */}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setSubTab('students')}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+            subTab === 'students' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <Users className="w-4 h-4" /> Bảng điểm Đội tuyển ({stats.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('teachers')}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+            subTab === 'teachers' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <ShieldCheck className="w-4 h-4" /> Quản lý Giáo viên ({teachers.length})
+        </button>
+      </div>
+
       {/* Student Progress Table */}
+      {subTab === 'students' && (
       <div className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <h2 className="font-extrabold text-slate-900 text-base">Bảng tiến độ chi tiết từng học sinh</h2>
@@ -291,6 +354,153 @@ export default function TeacherDashboardView({
           </table>
         </div>
       </div>
+      )}
+
+      {/* Multi-Teacher Account Management */}
+      {subTab === 'teachers' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <form onSubmit={handleCreateTeacherSubmit} className="lg:col-span-5 rounded-2xl bg-white border border-slate-200 p-5 shadow-sm space-y-3.5">
+            <h2 className="font-extrabold text-slate-900 text-base flex items-center gap-2">
+              <UserPlus className="w-5 h-5 text-indigo-600" /> Thêm tài khoản Giáo viên quản trị
+            </h2>
+            <p className="text-xs text-slate-500">
+              Giáo viên mới tạo có toàn quyền xem tiến độ học sinh, nhập báo cáo Themis, đặt lại mật khẩu cho học sinh và tự đổi mật khẩu cá nhân.
+            </p>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Họ và tên Giáo viên</label>
+              <input
+                type="text"
+                required
+                value={teacherForm.fullName}
+                onChange={(e) => setTeacherForm({ ...teacherForm, fullName: e.target.value })}
+                placeholder="VD: Thầy Trần Văn Minh"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Trường</label>
+                <input
+                  type="text"
+                  value={teacherForm.school}
+                  onChange={(e) => setTeacherForm({ ...teacherForm, school: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Tổ / Chức vụ</label>
+                <input
+                  type="text"
+                  value={teacherForm.grade}
+                  onChange={(e) => setTeacherForm({ ...teacherForm, grade: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Tên đăng nhập (viết liền không dấu)</label>
+              <input
+                type="text"
+                required
+                minLength={3}
+                value={teacherForm.username}
+                onChange={(e) => setTeacherForm({ ...teacherForm, username: e.target.value })}
+                placeholder="VD: gv_minhtran"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Mật khẩu khởi tạo (tối thiểu 4 ký tự)</label>
+              <input
+                type="password"
+                required
+                minLength={4}
+                value={teacherForm.password}
+                onChange={(e) => setTeacherForm({ ...teacherForm, password: e.target.value })}
+                placeholder="••••••••"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            {teacherErr && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">
+                {teacherErr}
+              </div>
+            )}
+            <button
+              type="submit"
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-sm py-2.5 shadow-sm transition"
+            >
+              <UserPlus className="w-4 h-4" /> Tạo tài khoản Giáo viên
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 rounded-2xl bg-white border border-slate-200 p-5 shadow-sm space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-extrabold text-slate-900 text-base">
+                Danh sách Giáo viên quản trị ({teachers.length})
+              </h2>
+              {onRefreshStudents && (
+                <button
+                  type="button"
+                  onClick={handleRefresh}
+                  className="rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700"
+                >
+                  Làm mới
+                </button>
+              )}
+            </div>
+            <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+              {teachers.map((t) => {
+                const isSelf = t.username === currentUsername;
+                const isRoot = t.username === 'giaovien';
+                return (
+                  <div key={t.username} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-slate-50">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-slate-900 text-sm">{t.fullName}</span>
+                        {isSelf && (
+                          <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                            Đang đăng nhập
+                          </span>
+                        )}
+                        {isRoot && (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                            Quản trị gốc
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        @{t.username} • {t.grade || 'Tổ Tin học'} • {t.school || 'THCS TP.HCM'}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {onOpenResetTeacherPassword && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenResetTeacherPassword(t)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-700"
+                        >
+                          <KeyRound className="w-3 h-3" /> Đặt lại MK
+                        </button>
+                      )}
+                      {!isSelf && !isRoot && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTeacherClick(t)}
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          title="Xóa tài khoản giáo viên"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Selected Student Detail Drawer/Card */}
       {selectedStudent && (

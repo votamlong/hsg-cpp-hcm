@@ -555,6 +555,72 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, { message: `Đã đặt lại mật khẩu cho học sinh ${target.fullName} (@${target.username}).` });
   }
 
+  if (url === '/api/teacher/teachers' && req.method === 'GET') {
+    const authUser = getLocalAuthUser(req);
+    if (!authUser || authUser.role !== 'teacher') return sendJson(res, 403, { error: 'Chỉ giáo viên mới xem được.' });
+    const st = getOrSeedLocalStore();
+    const teachers = Object.values(st.users || {}).filter((u) => u.role === 'teacher').map(sanitizeLocalUser);
+    return sendJson(res, 200, { teachers });
+  }
+
+  if (url === '/api/teacher/teachers' && req.method === 'POST') {
+    const authUser = getLocalAuthUser(req);
+    if (!authUser || authUser.role !== 'teacher') return sendJson(res, 403, { error: 'Chỉ giáo viên mới tạo được.' });
+    const body = await readJsonBody(req);
+    const cleanUser = String(body.username || '').trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+    const fullName = String(body.fullName || '').trim();
+    const password = String(body.password || '');
+    if (cleanUser.length < 3) return sendJson(res, 400, { error: 'Tên đăng nhập tối thiểu 3 ký tự.' });
+    if (fullName.length < 2) return sendJson(res, 400, { error: 'Vui lòng nhập họ và tên.' });
+    if (password.length < 4) return sendJson(res, 400, { error: 'Mật khẩu khởi tạo tối thiểu 4 ký tự.' });
+    const st = getOrSeedLocalStore();
+    if (st.users[cleanUser]) return sendJson(res, 409, { error: 'Tên đăng nhập này đã tồn tại.' });
+    const newTeacher = {
+      username: cleanUser,
+      passwordHash: hashPasswordLocal(password),
+      fullName,
+      role: 'teacher',
+      school: String(body.school || 'THCS TP.HCM').trim(),
+      grade: String(body.grade || 'GV phụ trách').trim(),
+      createdAt: new Date().toISOString(),
+      progress: { completedLessons: {}, lessonNotes: {}, decoderProgress: {}, problemScores: {}, submissions: [], examResults: {}, studyDays: [], codeDrafts: {} },
+    };
+    st.users[cleanUser] = newTeacher;
+    writeStore(st);
+    return sendJson(res, 201, { message: `Đã tạo tài khoản giáo viên ${fullName} (@${cleanUser}).`, teacher: sanitizeLocalUser(newTeacher) });
+  }
+
+  const localResetTeaMatch = url.match(/^\/api\/teacher\/teachers\/([^/]+)\/reset-password$/);
+  if (localResetTeaMatch && req.method === 'POST') {
+    const authUser = getLocalAuthUser(req);
+    if (!authUser || authUser.role !== 'teacher') return sendJson(res, 403, { error: 'Chỉ giáo viên mới có quyền.' });
+    const targetUsername = decodeURIComponent(localResetTeaMatch[1]).trim().toLowerCase();
+    const { newPassword } = await readJsonBody(req);
+    if (!newPassword || String(newPassword).length < 4) return sendJson(res, 400, { error: 'Mật khẩu mới tối thiểu 4 ký tự.' });
+    const st = getOrSeedLocalStore();
+    const target = st.users?.[targetUsername];
+    if (!target || target.role !== 'teacher') return sendJson(res, 404, { error: 'Không tìm thấy tài khoản giáo viên.' });
+    target.passwordHash = hashPasswordLocal(newPassword);
+    delete target.password;
+    writeStore(st);
+    return sendJson(res, 200, { message: `Đã đặt lại mật khẩu cho giáo viên ${target.fullName} (@${target.username}).` });
+  }
+
+  const localDelTeaMatch = url.match(/^\/api\/teacher\/teachers\/([^/]+)$/);
+  if (localDelTeaMatch && req.method === 'DELETE') {
+    const authUser = getLocalAuthUser(req);
+    if (!authUser || authUser.role !== 'teacher') return sendJson(res, 403, { error: 'Chỉ giáo viên mới có quyền.' });
+    const targetUsername = decodeURIComponent(localDelTeaMatch[1]).trim().toLowerCase();
+    if (targetUsername === authUser.username) return sendJson(res, 400, { error: 'Không thể tự xóa tài khoản đang đăng nhập.' });
+    if (targetUsername === 'giaovien') return sendJson(res, 400, { error: 'Không thể xóa tài khoản giáo viên gốc (giaovien).' });
+    const st = getOrSeedLocalStore();
+    const target = st.users?.[targetUsername];
+    if (!target || target.role !== 'teacher') return sendJson(res, 404, { error: 'Không tìm thấy tài khoản giáo viên.' });
+    delete st.users[targetUsername];
+    writeStore(st);
+    return sendJson(res, 200, { ok: true, message: `Đã xóa tài khoản giáo viên @${targetUsername}.` });
+  }
+
   if (url === '/api/store' && req.method === 'GET') {
     return sendJson(res, 200, { data: readStore() });
   }

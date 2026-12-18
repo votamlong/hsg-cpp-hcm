@@ -106,6 +106,43 @@ async function run() {
     env
   );
   assert.equal(loginReset.status, 200);
+
+  // Multi-teacher create, reset-password, delete on D1
+  const createTea = await worker.fetch(
+    new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/teacher/teachers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${teaLogin.token}` },
+      body: JSON.stringify({
+        username: 'gv_linh',
+        password: 'gvLinh2026',
+        fullName: 'Cô Đỗ Mỹ Linh',
+        school: 'THCS Bình Tân',
+        grade: 'Tổ Tin học',
+      }),
+    }),
+    env
+  );
+  assert.equal(createTea.status, 201);
+
+  const resetTea = await worker.fetch(
+    new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/teacher/teachers/gv_linh/reset-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${teaLogin.token}` },
+      body: JSON.stringify({ newPassword: 'gvLinhReset' }),
+    }),
+    env
+  );
+  assert.equal(resetTea.status, 200);
+
+  const delTea = await worker.fetch(
+    new Request('https://hsg-cpp-hcm.votamlong.workers.dev/api/teacher/teachers/gv_linh', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${teaLogin.token}` },
+    }),
+    env
+  );
+  assert.equal(delTea.status, 200);
+
   console.log('HSG C++ Cloudflare Worker + D1 test PASSED:', teaLogin.students.baotram8a2.fullName);
 }
 

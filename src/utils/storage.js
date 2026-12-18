@@ -409,3 +409,56 @@ export function resetStudentPasswordLocal(store, targetUsername, newPassword) {
     message: `Đã đặt lại mật khẩu cho học sinh ${target.fullName} (@${target.username}).`,
   };
 }
+
+export function createTeacherLocal(store, { username, password, fullName, school, grade }) {
+  const cleanUser = String(username || '').trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+  if (cleanUser.length < 3) return { ok: false, error: 'Tên đăng nhập giáo viên cần ít nhất 3 ký tự.' };
+  if (!password || String(password).length < 4) return { ok: false, error: 'Mật khẩu khởi tạo cần ít nhất 4 ký tự.' };
+  if (!fullName || fullName.trim().length < 2) return { ok: false, error: 'Vui lòng nhập họ và tên giáo viên.' };
+  if (store.users?.[cleanUser]) return { ok: false, error: 'Tên đăng nhập này đã tồn tại.' };
+  const newTeacher = {
+    username: cleanUser,
+    password: String(password),
+    fullName: fullName.trim(),
+    role: 'teacher',
+    school: String(school || 'THCS TP.HCM').trim(),
+    grade: String(grade || 'GV phụ trách').trim(),
+    createdAt: new Date().toISOString(),
+    progress: createEmptyProgress(),
+  };
+  const nextStore = {
+    ...store,
+    users: { ...store.users, [cleanUser]: newTeacher },
+  };
+  saveStore(nextStore);
+  return {
+    ok: true,
+    store: nextStore,
+    teacher: newTeacher,
+    message: `Đã tạo tài khoản giáo viên ${newTeacher.fullName} (@${newTeacher.username}).`,
+  };
+}
+
+export function resetTeacherPasswordLocal(store, targetUsername, newPassword) {
+  if (!newPassword || String(newPassword).length < 4) return { ok: false, error: 'Mật khẩu mới phải có ít nhất 4 ký tự.' };
+  const target = store.users?.[targetUsername];
+  if (!target || target.role !== 'teacher') return { ok: false, error: 'Không tìm thấy tài khoản giáo viên.' };
+  const nextStore = {
+    ...store,
+    users: { ...store.users, [targetUsername]: { ...target, password: String(newPassword) } },
+  };
+  saveStore(nextStore);
+  return { ok: true, store: nextStore, message: `Đã đặt lại mật khẩu cho giáo viên ${target.fullName} (@${target.username}).` };
+}
+
+export function deleteTeacherLocal(store, currentUsername, targetUsername) {
+  if (targetUsername === currentUsername) return { ok: false, error: 'Không thể tự xóa tài khoản đang đăng nhập.' };
+  if (targetUsername === 'giaovien') return { ok: false, error: 'Không thể xóa tài khoản giáo viên gốc (giaovien).' };
+  const target = store.users?.[targetUsername];
+  if (!target || target.role !== 'teacher') return { ok: false, error: 'Không tìm thấy tài khoản giáo viên.' };
+  const nextUsers = { ...store.users };
+  delete nextUsers[targetUsername];
+  const nextStore = { ...store, users: nextUsers };
+  saveStore(nextStore);
+  return { ok: true, store: nextStore, message: `Đã xóa tài khoản giáo viên @${targetUsername}.` };
+}

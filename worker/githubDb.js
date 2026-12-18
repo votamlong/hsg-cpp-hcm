@@ -66,6 +66,12 @@ export function buildStudentsMap(usersMap) {
   return out;
 }
 
+export function buildTeachersList(usersMap) {
+  return Object.values(usersMap || {})
+    .filter((u) => u && u.role === 'teacher')
+    .map((u) => sanitizeUser(u));
+}
+
 export async function createInitialDb(hashPasswordFn) {
   const gvHash = await hashPasswordFn('hsg2026');
   const stuHash = await hashPasswordFn('123456');
@@ -266,6 +272,7 @@ export function createGithubDbClient(env, hashPasswordFn, fetchImpl = fetch) {
     mutateDb,
     sanitizeUser,
     buildStudentsMap,
+    buildTeachersList,
     createEmptyProgress,
     todayStr,
   };

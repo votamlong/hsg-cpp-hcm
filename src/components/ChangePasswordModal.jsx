@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Eye, EyeOff, KeyRound, X } from 'lucide-react';
 
-export default function ChangePasswordModal({ open, onClose, targetStudent = null, onSubmitPassword }) {
+export default function ChangePasswordModal({ open, onClose, targetStudent = null, targetAccount = null, onSubmitPassword }) {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -12,7 +12,9 @@ export default function ChangePasswordModal({ open, onClose, targetStudent = nul
 
   if (!open) return null;
 
-  const isResetMode = Boolean(targetStudent);
+  const targetUser = targetAccount || targetStudent;
+  const isResetMode = Boolean(targetUser);
+  const isTeacherReset = targetUser?.role === 'teacher';
 
   const handleClose = () => {
     setCurrentPassword('');
@@ -43,7 +45,7 @@ export default function ChangePasswordModal({ open, onClose, targetStudent = nul
 
     setBusy(true);
     try {
-      const res = await onSubmitPassword({ currentPassword, newPassword, targetStudent });
+      const res = await onSubmitPassword({ currentPassword, newPassword, targetStudent: targetUser, targetAccount: targetUser });
       if (!res?.ok) {
         setError(res?.error || 'Không thể đổi mật khẩu.');
       } else {
@@ -69,11 +71,15 @@ export default function ChangePasswordModal({ open, onClose, targetStudent = nul
             </div>
             <div>
               <h2 className="text-lg font-extrabold text-slate-900">
-                {isResetMode ? 'Đặt lại mật khẩu Học sinh' : 'Đổi mật khẩu tài khoản'}
+                {isResetMode
+                  ? isTeacherReset
+                    ? 'Đặt lại mật khẩu Giáo viên'
+                    : 'Đặt lại mật khẩu Học sinh'
+                  : 'Đổi mật khẩu tài khoản'}
               </h2>
               <p className="text-xs text-slate-500">
                 {isResetMode
-                  ? `${targetStudent.fullName} (@${targetStudent.username})`
+                  ? `${targetUser.fullName} (@${targetUser.username})`
                   : 'Nhập mật khẩu hiện tại và mật khẩu mới (tối thiểu 4 ký tự)'}
               </p>
             </div>
