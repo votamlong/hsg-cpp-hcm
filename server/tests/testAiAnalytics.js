@@ -4,6 +4,7 @@ import {
   computeStudentAnalytics,
   mergeAllProblems,
 } from '../../src/utils/studentAnalytics.js';
+import { callGeminiStructured } from '../../worker/geminiAi.js';
 
 const MOCK_BUILTIN = [
   { id: 'TONGCHIA', topic: 'Lý thuyết số & Sàng Eratosthenes', maxScore: 6, getTests: () => [] },
@@ -78,3 +79,39 @@ assert.equal(fb.officialTeam[0].username, 'hs1');
 assert.ok(fb.recommendedProblemsToAssign.length >= 1);
 
 console.log('HSG C++ Analytics & Fallback Team Selection test PASSED! Top candidate:', list[0].user.fullName, 'score=', list[0].selectionScore);
+
+let seenHeaders = null;
+const mockOkFetch = async (_url, opts = {}) => {
+  seenHeaders = opts.headers || {};
+  return new Response(JSON.stringify({ output_text: '{"ok":true}' }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+};
+const okRes = await callGeminiStructured({
+  apiKey: 'AIzaTestKey',
+  model: 'gemini-4-hydrogen',
+  input: 'hi',
+  schema: { type: 'object', properties: { ok: { type: 'boolean' } } },
+  fetchImpl: mockOkFetch,
+});
+assert.equal(okRes.data.ok, true);
+assert.equal('Api-Revision' in seenHeaders, false, 'Must NOT send Api-Revision so browser CORS preflight succeeds');
+
+const mockLocationErrFetch = async () =>
+  new Response(JSON.stringify([{ error: { message: 'User location is not supported for the API use.' } }]), {
+    status: 400,
+    headers: { 'Content-Type': 'application/json' },
+  });
+await assert.rejects(
+  () =>
+    callGeminiStructured({
+      apiKey: 'AIzaTestKey',
+      model: 'gemini-4-hydrogen',
+      input: 'hi',
+      schema: { type: 'object' },
+      fetchImpl: mockLocationErrFetch,
+    }),
+  /trình duyệt tại Việt Nam|Hồng Kông|User location is not supported/
+);
+console.log('HSG C++ Gemini CORS Header & Location Error handling test PASSED!');

@@ -29,6 +29,7 @@ let backendState = {
   liveDb: false,
   mode: 'checking',
   repo: null,
+  hasServerGeminiKey: false,
   apiBase: '',
 };
 let initPromise = null;
@@ -92,6 +93,7 @@ export async function initBackendMode() {
             liveDb: false,
             mode: 'static-fallback',
             repo: null,
+            hasServerGeminiKey: Boolean(data?.hasServerGeminiKey),
             apiBase: base,
           };
           return backendState;
@@ -212,22 +214,42 @@ export async function apiDeleteCustomProblem(problemId) {
 
 export async function apiGenerateAiProblem(payload) {
   await initBackendMode();
-  if (backendState.liveDb && getStoredToken()) {
-    return apiFetch('/api/teacher/ai/generate-problem', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+  const hasClientKey = Boolean(String(payload?.apiKey || '').trim());
+  // Call Gemini directly from the teacher's browser whenever a client key is provided
+  // so Cloudflare edge POPs in unsupported regions (e.g. HKG) never trigger geo-blocks.
+  if (hasClientKey || !backendState.liveDb || !getStoredToken()) {
+    try {
+      return await generateHsgProblemWithGemini(payload);
+    } catch (err) {
+      const msg = String(err?.message || '');
+      const isNetworkErr = err?.name === 'TypeError' || /failed to fetch|network/i.test(msg);
+      if (!isNetworkErr || !backendState.liveDb || !getStoredToken() || !backendState.hasServerGeminiKey) {
+        throw err;
+      }
+    }
   }
-  return generateHsgProblemWithGemini(payload);
+  return apiFetch('/api/teacher/ai/generate-problem', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function apiAnalyzeTeamSelection(payload) {
   await initBackendMode();
-  if (backendState.liveDb && getStoredToken()) {
-    return apiFetch('/api/teacher/ai/analyze-students', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+  const hasClientKey = Boolean(String(payload?.apiKey || '').trim());
+  if (hasClientKey || !backendState.liveDb || !getStoredToken()) {
+    try {
+      return await analyzeTeamSelectionWithGemini(payload);
+    } catch (err) {
+      const msg = String(err?.message || '');
+      const isNetworkErr = err?.name === 'TypeError' || /failed to fetch|network/i.test(msg);
+      if (!isNetworkErr || !backendState.liveDb || !getStoredToken() || !backendState.hasServerGeminiKey) {
+        throw err;
+      }
+    }
   }
-  return analyzeTeamSelectionWithGemini(payload);
+  return apiFetch('/api/teacher/ai/analyze-students', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }

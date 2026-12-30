@@ -213,7 +213,6 @@ export async function callGeminiStructured({ apiKey, model, input, schema, fetch
     headers: {
       'Content-Type': 'application/json',
       'x-goog-api-key': cleanKey,
-      'Api-Revision': '2026-05-20',
     },
     body: JSON.stringify({
       model: chosenModel,
@@ -229,8 +228,14 @@ export async function callGeminiStructured({ apiKey, model, input, schema, fetch
 
   const payload = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const errMsg = payload?.error?.message || payload?.message || `Lỗi Gemini API (${res.status})`;
-    throw new Error(errMsg);
+    const firstErr = Array.isArray(payload) ? payload[0] : payload;
+    const rawMsg = firstErr?.error?.message || firstErr?.message || `Lỗi Gemini API (${res.status})`;
+    if (/location is not supported/i.test(rawMsg)) {
+      throw new Error(
+        `Google Gemini từ chối khu vực IP đang gọi API ("${rawMsg}"). Hãy tải lại trang (Ctrl+F5) để trình duyệt tại Việt Nam gọi thẳng Gemini (không qua máy chủ trung gian Hồng Kông), hoặc tắt VPN nếu đang bật.`
+      );
+    }
+    throw new Error(rawMsg);
   }
 
   const text = extractInteractionText(payload);
