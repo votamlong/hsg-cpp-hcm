@@ -15,6 +15,10 @@ import {
   Target,
   PlusCircle,
   Code2,
+  Copy,
+  Check,
+  Link2,
+  ExternalLink,
 } from 'lucide-react';
 import { GEMINI_MODELS, normalizeGeneratedProblem } from '../../worker/geminiAi';
 import {
@@ -24,6 +28,7 @@ import {
   setSavedGeminiKey,
 } from '../utils/cloudApi';
 import { judgeThemis } from '../utils/judgeClient';
+import { buildProblemLink, copyTextToClipboard } from '../utils/problemLinks';
 import {
   buildFallbackTeamAnalysis,
   computeStudentAnalytics,
@@ -75,6 +80,9 @@ export default function TeacherAiStudioPanel({
   const [verifyReport, setVerifyReport] = useState(null);
   const [publishing, setPublishing] = useState(false);
   const [publishMsg, setPublishMsg] = useState('');
+  const [publishedProblem, setPublishedProblem] = useState(null);
+  const [copiedKey, setCopiedKey] = useState('');
+  const [problemSearch, setProblemSearch] = useState('');
 
   // Student Selection Analytics state
   const [tierFilter, setTierFilter] = useState('all'); // 'all' | 'official' | 'reserve' | 'improved'
@@ -168,12 +176,33 @@ export default function TeacherAiStudioPanel({
       if (!res?.ok) {
         setAiError(res?.error || 'Không thể lưu bài tập.');
       } else {
+        setPublishedProblem(normalized);
         setPublishMsg(res.message || `Đã giao bài ${normalized.id} cho cả lớp!`);
       }
     } finally {
       setPublishing(false);
     }
   };
+
+  const handleCopyProblemLink = async (problemId, key) => {
+    const ok = await copyTextToClipboard(buildProblemLink(problemId));
+    if (ok) {
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? '' : prev)), 2200);
+    }
+  };
+
+  const filteredCustomProblems = useMemo(() => {
+    const q = problemSearch.trim().toLowerCase();
+    const list = [...(customProblems || [])];
+    if (!q) return list;
+    return list.filter(
+      (cp) =>
+        String(cp.id || '').toLowerCase().includes(q) ||
+        String(cp.title || '').toLowerCase().includes(q) ||
+        String(cp.topic || '').toLowerCase().includes(q)
+    );
+  }, [customProblems, problemSearch]);
 
   const handleAnalyzeStudents = async ({ useFallbackOnly = false } = {}) => {
     setAiError('');
@@ -318,9 +347,40 @@ export default function TeacherAiStudioPanel({
       )}
 
       {publishMsg && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-800 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{publishMsg}</span>
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900 space-y-2">
+          <div className="font-bold flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{publishMsg}</span>
+          </div>
+          {publishedProblem && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white border border-emerald-200 p-2.5">
+              <Link2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              <input
+                readOnly
+                value={buildProblemLink(publishedProblem.id)}
+                onClick={(e) => e.target.select()}
+                className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 font-mono text-[11px] text-slate-800"
+              />
+              <button
+                type="button"
+                onClick={() => handleCopyProblemLink(publishedProblem.id, `pub-${publishedProblem.id}`)}
+                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-3 py-1 text-[11px]"
+              >
+                {copiedKey === `pub-${publishedProblem.id}` ? (
+                  <><Check className="w-3.5 h-3.5" /> Đã chép Link</>
+                ) : (
+                  <><Copy className="w-3.5 h-3.5" /> Sao chép Link</>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenProblemInJudge?.(publishedProblem.id)}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1 text-[11px]"
+              >
+                <ExternalLink className="w-3.5 h-3.5" /> Mở OJ Themis
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -576,56 +636,93 @@ export default function TeacherAiStudioPanel({
             </div>
           </div>
 
-          {/* Published Custom AI Problems */}
+          {/* Published Custom AI Problems & Direct Link Manager */}
           <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-extrabold text-slate-900 text-base flex items-center gap-2">
-                <Code2 className="w-4 h-4 text-indigo-600" />
-                Bài tập AI / Giáo viên đã giao cho lớp ({customProblems.length})
+                <Link2 className="w-4 h-4 text-indigo-600" />
+                Bài tập AI / Giáo viên đã giao &amp; Link chia sẻ ({customProblems.length})
               </h3>
               <span className="text-xs text-slate-500">
-                Học sinh làm trực tiếp tại mục <strong>OJ Themis</strong>
+                Copy link gửi cho học sinh để mở thẳng vào đúng bài ở mục <strong>OJ Themis</strong>
               </span>
             </div>
-            {customProblems.length === 0 ? (
+
+            {customProblems.length > 0 && (
+              <input
+                type="text"
+                value={problemSearch}
+                onChange={(e) => setProblemSearch(e.target.value)}
+                placeholder="Tìm theo mã bài, tên bài hoặc chuyên đề..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
+              />
+            )}
+
+            {filteredCustomProblems.length === 0 ? (
               <p className="text-xs text-slate-500">
                 Chưa có bài tập AI nào được xuất bản. Hãy soạn thử 1 bài ở trên rồi bấm <strong>Giao bài cho cả lớp</strong>!
               </p>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {customProblems.map((cp) => (
-                  <div key={cp.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 flex flex-col justify-between gap-2">
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-extrabold text-indigo-700">{cp.id}</span>
-                        <span className="rounded-full bg-indigo-100 text-indigo-800 px-2 py-0.5 text-[10px] font-bold">
-                          {cp.difficulty}
-                        </span>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {filteredCustomProblems.map((cp) => {
+                  const directUrl = buildProblemLink(cp.id);
+                  return (
+                    <div key={cp.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 flex flex-col justify-between gap-2.5">
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-extrabold text-indigo-700">{cp.id}</span>
+                          <span className="rounded-full bg-indigo-100 text-indigo-800 px-2 py-0.5 text-[10px] font-bold">
+                            {cp.difficulty}
+                          </span>
+                        </div>
+                        <div className="font-bold text-slate-900 text-sm mt-1">{cp.title}</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          {cp.topic} • {cp.tests?.length || 0} tests • {cp.maxScore}đ
+                        </div>
+                        <input
+                          readOnly
+                          value={directUrl}
+                          onClick={(e) => e.target.select()}
+                          className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-mono text-[11px] text-slate-700"
+                        />
                       </div>
-                      <div className="font-bold text-slate-900 text-sm mt-1">{cp.title}</div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">
-                        {cp.topic} • {cp.tests?.length || 0} tests • {cp.maxScore}đ
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyProblemLink(cp.id, `card-${cp.id}`)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-2.5 py-1 text-[11px]"
+                          >
+                            {copiedKey === `card-${cp.id}` ? (
+                              <><Check className="w-3 h-3" /> Đã chép</>
+                            ) : (
+                              <><Copy className="w-3 h-3" /> Copy Link</>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onOpenProblemInJudge?.(cp.id)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-2.5 py-1 text-[11px]"
+                          >
+                            <ExternalLink className="w-3 h-3" /> Mở OJ Themis
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`Xóa bài "${cp.title}" (${cp.id}) khỏi lớp?`)) {
+                              onDeleteCustomProblem?.(cp.id);
+                            }
+                          }}
+                          className="p-1.5 rounded-lg border border-rose-200 bg-white text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          title="Xóa bài tập này"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center justify-between pt-2 border-t border-slate-200">
-                      <button
-                        type="button"
-                        onClick={() => onOpenProblemInJudge?.(cp.id)}
-                        className="text-xs font-bold text-indigo-600 hover:underline"
-                      >
-                        Mở trong OJ Themis →
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteCustomProblem?.(cp.id)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                        title="Xóa bài tập này"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

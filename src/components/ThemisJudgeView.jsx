@@ -24,6 +24,7 @@ import {
 import { PROBLEMS } from '../data/problems';
 import { checkJudgeHealth, judgeThemis, runSampleCode } from '../utils/judgeClient';
 import { mergeAllProblems } from '../utils/studentAnalytics';
+import { buildProblemLink, copyTextToClipboard } from '../utils/problemLinks';
 
 const VERDICT_STYLES = {
   AC: 'bg-emerald-100 text-emerald-800 border-emerald-300',
@@ -72,6 +73,7 @@ export default function ThemisJudgeView({
   const [hintLevel, setHintLevel] = useState(0);
   const [showSolution, setShowSolution] = useState(false);
   const [copiedSol, setCopiedSol] = useState(false);
+  const [copiedLinkId, setCopiedLinkId] = useState('');
 
   useEffect(() => {
     if (forcedProblemId) {
@@ -172,6 +174,7 @@ export default function ThemisJudgeView({
     if (filterStatus === 'AC' && rec?.verdict !== 'AC') return false;
     if (filterStatus === 'TODO' && rec?.verdict === 'AC') return false;
     if (filterStatus === 'TRY' && (!rec || rec.verdict === 'AC')) return false;
+    if (filterStatus === 'AI' && !p.isCustomAi) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
       if (
@@ -337,6 +340,7 @@ export default function ThemisJudgeView({
                 className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-bold text-slate-700 bg-white"
               >
                 <option value="ALL">Mọi trạng thái</option>
+                <option value="AI">🤖 Bài GV / AI giao</option>
                 <option value="TODO">Chưa AC</option>
                 <option value="AC">Đã AC</option>
                 <option value="TRY">Đang làm dở</option>
@@ -400,15 +404,31 @@ export default function ThemisJudgeView({
                         )}
                       </td>
                       <td className="px-3.5 py-2.5 text-right">
-                        <button
-                          onClick={() => {
-                            setSelectedId(p.id);
-                            setOjMode('ide');
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition"
-                        >
-                          Làm bài
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const ok = await copyTextToClipboard(buildProblemLink(p.id));
+                              if (ok) {
+                                setCopiedLinkId(p.id);
+                                setTimeout(() => setCopiedLinkId((prev) => (prev === p.id ? '' : prev)), 2000);
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs transition"
+                            title="Sao chép link bài tập này"
+                          >
+                            {copiedLinkId === p.id ? '✓ Đã chép' : 'Copy Link'}
+                          </button>
+                          <button
+                            onClick={() => {
+                              setSelectedId(p.id);
+                              setOjMode('ide');
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition"
+                          >
+                            Làm bài
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

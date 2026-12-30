@@ -55,6 +55,7 @@ import {
 import { PROBLEMS } from './data/problems';
 import { mergeAllProblems } from './utils/studentAnalytics';
 import { checkJudgeHealth } from './utils/judgeClient';
+import { parseDeepLinkFromLocation, syncProblemUrl } from './utils/problemLinks';
 import AuthScreen from './components/AuthScreen';
 import DashboardView from './components/DashboardView';
 import CurriculumView from './components/CurriculumView';
@@ -66,10 +67,18 @@ import TeacherDashboardView from './components/TeacherDashboardView';
 import ChangePasswordModal from './components/ChangePasswordModal';
 
 export default function App() {
+  const deepLinkRef = useRef(parseDeepLinkFromLocation());
   const [store, setStore] = useState(() => loadStore());
   const [currentUsername, setCurrentUsername] = useState(() => getSavedSessionUsername());
-  const [activeTab, setActiveTab] = useState('dashboard');
-  const [activeProblemId, setActiveProblemId] = useState('TONGCHIA');
+  const [activeTab, setActiveTab] = useState(() => {
+    const dl = deepLinkRef.current;
+    if (dl.problemId) return 'judge';
+    if (dl.tab && ['dashboard', 'curriculum', 'sim3d', 'decoder', 'judge', 'exams', 'teacher'].includes(dl.tab)) {
+      return dl.tab;
+    }
+    return 'dashboard';
+  });
+  const [activeProblemId, setActiveProblemId] = useState(() => deepLinkRef.current.problemId || 'TONGCHIA');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [health, setHealth] = useState(null);
   const [backendInfo, setBackendInfo] = useState(() => getBackendState());
@@ -116,8 +125,15 @@ export default function App() {
               }));
               setCurrentUsername(me.user.username);
               setSavedSessionUsername(me.user.username);
-              if (me.user.role === 'teacher') {
+              if (deepLinkRef.current.problemId) {
+                setActiveProblemId(deepLinkRef.current.problemId);
+                setActiveTab('judge');
+              } else if (deepLinkRef.current.tab && (deepLinkRef.current.tab !== 'teacher' || me.user.role === 'teacher')) {
+                setActiveTab(deepLinkRef.current.tab);
+              } else if (me.user.role === 'teacher') {
                 setActiveTab('teacher');
+              }
+              if (me.user.role === 'teacher') {
                 syncTeachersIntoStore();
               }
             }
@@ -162,7 +178,12 @@ export default function App() {
         }));
         setCurrentUsername(data.user.username);
         setSavedSessionUsername(data.user.username);
-        setActiveTab(data.user.role === 'teacher' ? 'teacher' : 'dashboard');
+        if (deepLinkRef.current.problemId) {
+          setActiveProblemId(deepLinkRef.current.problemId);
+          setActiveTab('judge');
+        } else {
+          setActiveTab(data.user.role === 'teacher' ? 'teacher' : 'dashboard');
+        }
         if (data.user.role === 'teacher') syncTeachersIntoStore();
         return { ok: true, user: data.user };
       } catch (err) {
@@ -175,7 +196,12 @@ export default function App() {
       setStore(res.store);
       setCurrentUsername(res.user.username);
       setSavedSessionUsername(res.user.username);
-      setActiveTab(res.user.role === 'teacher' ? 'teacher' : 'dashboard');
+      if (deepLinkRef.current.problemId) {
+        setActiveProblemId(deepLinkRef.current.problemId);
+        setActiveTab('judge');
+      } else {
+        setActiveTab(res.user.role === 'teacher' ? 'teacher' : 'dashboard');
+      }
     }
     return res;
   };
@@ -483,6 +509,7 @@ export default function App() {
   const openProblemInJudge = (pid) => {
     setActiveProblemId(pid);
     setActiveTab('judge');
+    syncProblemUrl('judge', pid);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
